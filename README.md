@@ -22,7 +22,7 @@ function Hud() { return <column p-4><text size="20">Score {score}</text></column
 karakuri.window(Hud, {title: "Ship", width: 400, height: 300, update, draw});
 ```
 
-Ejemplos: `examples/` de Kintsugi (`breakout.pz`, un juego completo; `worm.pz`, gusanos con
+Ejemplos: `examples/` (`breakout.pz`, un juego completo; `worm.pz`, gusanos con
 redes neuronales que aprenden a competir; `swarm.pz`,
 miles de sprites y cuánto tardan).
 
@@ -59,7 +59,7 @@ sirve para suavizar el movimiento si la pantalla va más rápido que `rate`.
 
 ## Cómo funciona
 
-- **No enlaza Trama ni SDL.** Usa `set_layer` (`kit/trama-api/trama_host.h` de Kintsugi)
+- **No enlaza Trama ni SDL.** Usa `set_layer` (`trama_host.h`, que da el SDK de Kintsugi)
   para poner una capa (`trama_layer.h`) en la ventana que abre
   `trama.window`. Trama pinta la interfaz en una textura transparente, que
   solo se repinta si cambia (`src/gl_layer.c` de Trama), y la mezcla encima.
@@ -79,15 +79,21 @@ ahí el JIT no gana nada), no dibujarlos.
 
 ## Compilar
 
-Es un proyecto aparte. El plugin lo compila Kintsugi, que incluye esta carpeta:
-`~/Desktop/KintsugiProjects/Karakuri` o la de `-DKINTSUGI_KARAKURI_DIR=/ruta`.
-Solo (`cmake --preset debug-asan`) compila lo que no necesita la VM y su
-prueba; usa las cabeceras de Kintsugi (`-DKINTSUGI_DIR=/ruta`).
+Se compila con el SDK de Kintsugi (`docs/vm/SDK.md` de Kintsugi), sin su código:
+
+```sh
+cmake --preset debug-asan && cmake --build --preset debug-asan && ctest --preset debug-asan
+cmake --install out/build/debug-asan    # deja el plugin en ese Kintsugi
+```
+
+Los presets (`debug-asan`, `debug-tsan`, `release`) usan el Kintsugi de
+`~/Desktop/Kintsugi/out/build/<preset>`; otro, con `-DKintsugi_DIR=/ruta`. Para
+abrir un juego hace falta también el plugin de Trama.
 
 ## Pruebas
 
 - `KarakuriCoreTests` (`tests/core_test.c`): lo que no necesita ventana.
-- `Karakuri` (`tests/karakuri/run.sh` de Kintsugi): un juego con teclas grabadas, sin
+- `KarakuriGames` (`tests/scripts/run.sh`): un juego con teclas grabadas, sin
   pantalla y con la GPU (compara los colores de una captura).
 - `KARAKURI_FRAME_TIME=0.016667` hace que cada frame cuente eso: el
   resultado no depende de la máquina. `TRAMA_INPUT` acepta `hold` y

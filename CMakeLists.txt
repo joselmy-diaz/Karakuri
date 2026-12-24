@@ -1,35 +1,53 @@
-# Karakuri: juegos 2D (README.md). Lo compila Kintsugi, que incluye esta carpeta
-# (KINTSUGI_KARAKURI_DIR). Solo (cmake --preset debug-asan) compila lo que no
-# necesita la VM y su prueba, con las cabeceras de Kintsugi. El plugin se abre al primer uso de
-# `karakuri` en un script; solo comparte con Trama dos cabeceras.
+# Karakuri: juegos 2D (README.md). Se compila con el SDK de Kintsugi, sin su
+# código: -DKintsugi_DIR=carpeta de compilación de Kintsugi, o el instalado. El
+# plugin se abre al primer uso de `karakuri` en un script; con Trama solo
+# comparte dos cabeceras (trama_host.h y trama_layer.h, que da el SDK).
 cmake_minimum_required(VERSION 3.14)
+project(Karakuri C)
+enable_testing()
 
-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    project(Karakuri C)
-    enable_testing()
-    set(KINTSUGI_DIR "$ENV{HOME}/Desktop/Kintsugi" CACHE PATH "Carpeta de Kintsugi")
-    set(KINTSUGI_TRAMA_API_DIR "${KINTSUGI_DIR}/kit/trama-api")
+include(cmake/Flags.cmake)
+
+find_package(Kintsugi CONFIG REQUIRED)
+if(NOT "${Kintsugi_SANITIZER}" STREQUAL "${KINTSUGI_SANITIZER}")
+    message(FATAL_ERROR "El Kintsugi de ${Kintsugi_DIR} lleva el sanitizer '${Kintsugi_SANITIZER}' y Karakuri '${KINTSUGI_SANITIZER}'")
 endif()
 
 add_library(karakuri_core STATIC src/batch.c src/images.c src/input.c src/timing.c)
 set_target_properties(karakuri_core PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
-target_include_directories(karakuri_core
-    PUBLIC src ${KINTSUGI_TRAMA_API_DIR}
-    PRIVATE SYSTEM libs/stb)
+target_include_directories(karakuri_core PUBLIC src PRIVATE SYSTEM libs/stb)
 target_compile_options(karakuri_core PRIVATE -Wall -Wextra)
-target_link_libraries(karakuri_core PUBLIC m)
+target_link_libraries(karakuri_core PUBLIC Kintsugi::plugin m)
 
-if(TARGET kintsugi_vm)
 add_library(karakuri SHARED src/karakuri_plugin.c)
 target_compile_options(karakuri PRIVATE -Wall -Wextra)
-target_link_libraries(karakuri PRIVATE karakuri_core kintsugi_vm ${CMAKE_DL_LIBS})
+target_link_libraries(karakuri PRIVATE karakuri_core ${CMAKE_DL_LIBS})
 set_target_properties(karakuri PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins")
-install(TARGETS karakuri LIBRARY DESTINATION lib/kintsugi/plugins)
-add_dependencies(karakuri trama kintsugictl)
-endif()
+# El compilador de Kintsugi aprende de este archivo que existe `karakuri`.
+configure_file(karakuri.plugin ${CMAKE_BINARY_DIR}/plugins/karakuri.plugin COPYONLY)
+
+# cmake --install lo deja en la carpeta de plugins de ese Kintsugi.
+set(KARAKURI_PLUGIN_INSTALL_DIR "${Kintsugi_PLUGINS_DIR}" CACHE PATH "Dónde instalar el plugin")
+install(TARGETS karakuri LIBRARY DESTINATION ${KARAKURI_PLUGIN_INSTALL_DIR})
+install(FILES karakuri.plugin DESTINATION ${KARAKURI_PLUGIN_INSTALL_DIR})
 
 # Lo que no necesita ventana: pasos fijos, teclas, imágenes y la lista de sprites.
 add_executable(KarakuriCoreTests tests/core_test.c)
 target_link_libraries(KarakuriCoreTests PRIVATE karakuri_core)
 target_compile_options(KarakuriCoreTests PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME KarakuriCoreTests COMMAND KarakuriCoreTests)
+
+# Los juegos, con y sin GPU, y los de examples/. Hace falta el plugin de Trama:
+# el de su carpeta de compilación con el mismo preset o el instalado en Kintsugi.
+get_filename_component(_preset ${CMAKE_BINARY_DIR} NAME)
+set(KARAKURI_TRAMA_PLUGINS "${CMAKE_CURRENT_SOURCE_DIR}/../Trama/out/build/${_preset}/plugins" CACHE PATH "Carpeta con el plugin trama, para las pruebas")
+if(EXISTS "${KARAKURI_TRAMA_PLUGINS}/libtrama.so" OR EXISTS "${Kintsugi_PLUGINS_DIR}/libtrama.so")
+    add_test(NAME KarakuriGames
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/run.sh ${Kintsugi_CTL}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts ${CMAKE_CURRENT_SOURCE_DIR}/examples)
+    set_tests_properties(KarakuriGames PROPERTIES LABELS "scripts" TIMEOUT 120
+        ENVIRONMENT "KINTSUGI_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins:${KARAKURI_TRAMA_PLUGINS}"
+        FAIL_REGULAR_EXPRESSION "(Address|Leak|Thread|Memory|UndefinedBehavior)Sanitizer")
+else()
+    message(STATUS "Sin probar los juegos: falta el plugin de Trama (${KARAKURI_TRAMA_PLUGINS})")
+endif()

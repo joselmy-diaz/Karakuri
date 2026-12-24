@@ -10,7 +10,9 @@
                 "CMAKE_C_COMPILER": "clang",
                 "CMAKE_CXX_COMPILER": "clang++",
                 "CMAKE_BUILD_TYPE": "Debug",
-                "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+                "Kintsugi_DIR": "$env{HOME}/Desktop/Kintsugi/out/build/debug-asan",
+                "KINTSUGI_SANITIZER": "address",
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/install/${presetName}"
             }
         },
         {
@@ -22,7 +24,9 @@
                 "CMAKE_C_COMPILER": "clang",
                 "CMAKE_CXX_COMPILER": "clang++",
                 "CMAKE_BUILD_TYPE": "Debug",
-                "CMAKE_C_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer"
+                "Kintsugi_DIR": "$env{HOME}/Desktop/Kintsugi/out/build/debug-tsan",
+                "KINTSUGI_SANITIZER": "thread",
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/install/${presetName}"
             }
         },
         {
@@ -33,7 +37,23 @@
             "cacheVariables": {
                 "CMAKE_C_COMPILER": "clang",
                 "CMAKE_CXX_COMPILER": "clang++",
-                "CMAKE_BUILD_TYPE": "Release"
+                "CMAKE_BUILD_TYPE": "Release",
+                "Kintsugi_DIR": "$env{HOME}/Desktop/Kintsugi/out/build/release",
+                "KINTSUGI_HARDEN": "OFF",
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/install/${presetName}"
+            }
+        },
+        {
+            "name": "system",
+            "displayName": "Para instalar en el sistema, con el Kintsugi instalado",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_BUILD_TYPE": "Release",
+                "Kintsugi_DIR": "/usr/local/lib/cmake/Kintsugi",
+                "CMAKE_INSTALL_PREFIX": "/usr/local"
             }
         }
     ],
@@ -49,6 +69,10 @@
         {
             "name": "release",
             "configurePreset": "release"
+        },
+        {
+            "name": "system",
+            "configurePreset": "system"
         }
     ],
     "testPresets": [
@@ -64,6 +88,9 @@
             "configurePreset": "debug-tsan",
             "output": {
                 "outputOnFailure": true
+            },
+            "environment": {
+                "TSAN_OPTIONS": "halt_on_error=1 suppressions=${sourceDir}/tests/tsan.supp"
             }
         },
         {

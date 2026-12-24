@@ -1,0 +1,4 @@
+// Carga el PNG que se le pasa.
+!# import "karakuri"
+var size = karakuri.size(karakuri.image(args()[0], {smooth: false}));
+console.log("image", size.width, size.height);

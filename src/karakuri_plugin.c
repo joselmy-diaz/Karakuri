@@ -16,11 +16,7 @@
 #define _GNU_SOURCE   // dladdr
 #include "karakuri.h"
 
-#include "DataCore.h"
-#include "VMInstruction.h"
-#include "kintsugi_plugin_api.h"
-#include "kintsugi_vm_api.h"
-#include "plugin_autoload.h"
+#include "kintsugi_sdk.h"
 #include "trama_host.h"
 
 #include <dlfcn.h>

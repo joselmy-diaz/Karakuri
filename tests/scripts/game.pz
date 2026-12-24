@@ -1,0 +1,47 @@
+// Pasos fijos, teclas grabadas, sprites y errores (run.sh).
+!# import "karakuri"
+!# import "trama"
+var steps = 0;
+var right = 0;
+var taps = 0;
+var up = 0;
+var clicks = 0;
+var dts = 0;
+var red = karakuri.pixels(["rr", "r."], {r: "#ff0000"});
+var corner = karakuri.cut(red, 1, 0, 1, 1);
+
+console.log("ids", red, corner, karakuri.size(red).width, karakuri.size(corner).width, karakuri.size(99));
+console.log("missing", karakuri.image("nothing.png"));
+console.log("outside", karakuri.cut(red, 1, 1, 2, 2));
+karakuri.rect(0, 0, 1, 1);
+console.log("bad rate", karakuri.window(null, {rate: 5}));
+console.log("bad draw", karakuri.window(null, {draw: 3}));
+
+function update(dt) {
+    steps += 1;
+    dts += dt;
+    if (karakuri.down("right")) right += 1;
+    if (karakuri.pressed("Space")) taps += 1;
+    if (karakuri.released("Right")) up += 1;
+    if (karakuri.mouse().pressed) clicks += 1;
+}
+
+function draw(blend) {
+    karakuri.sprite(red, 50, 50, 0, 20);                      // 40x40, sin la esquina de abajo a la derecha
+    karakuri.sprites(corner, [100, 120, 140], [100, 100, 100], 0, [10, 10, 10, 10]);
+    karakuri.camera(0, 0, 2);
+    karakuri.rect(0, 0, 10, 10, "#00ff00", 0.5);              // en el centro, al doble
+    karakuri.camera();
+    karakuri.rect(0, 190, 200, 10, 255);
+    karakuri.line(20, 150, 60, 150, 6, "#ffff00");
+    karakuri.line(180, 120, 180, 180, 6, "#ffff00");
+    karakuri.circle(100, 160, 15, "#00ffff");
+}
+
+function Hud() { return <column><column bg-[#ffffff] w-20 h-10/></column>; }
+var ok = karakuri.window(Hud, {width: 200, height: 200, background: "#202020", vsync: false, update, draw});
+var s = karakuri.stats();
+console.log("ok", ok, "steps", steps, "seconds", math.round(dts * 1000) / 1000, "right", right, "taps", taps,
+            "up", up, "clicks", clicks);
+console.log("drawn", s.sprites, s.draw_calls, s.width, s.height, s.updates);
+console.log("again", karakuri.window(null, {update: dt => { exit(0); }}));

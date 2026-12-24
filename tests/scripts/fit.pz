@@ -1,0 +1,20 @@
+// Un mundo de 100x50 en una ventana de 200x200, con cada `fit` (run.sh).
+!# import "karakuri"
+var seen = "";
+function show(fit) {
+    seen = "";
+    karakuri.window(null, {width: 200, height: 200, world: {width: 100, height: 50}, fit: fit, update: dt => {
+        var v = karakuri.view();
+        var m = karakuri.mouse();
+        seen = `${v.width}x${v.height} mouse ${m.x},${m.y}`;
+    }, draw: () => { karakuri.rect(0, 0, 100, 50, "#ff0000"); }});
+    console.log(fit, seen);
+}
+if (args().length > 0) {
+    show(args()[0]);
+} else {
+    show("contain");
+    show("expand");
+    show("none");
+    console.log("bad", karakuri.window(null, {fit: "big"}), karakuri.window(null, {world: 3}));
+}
