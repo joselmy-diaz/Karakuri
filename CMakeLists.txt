@@ -8,7 +8,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(Karakuri C)
     enable_testing()
     set(KINTSUGI_DIR "$ENV{HOME}/Desktop/Kintsugi" CACHE PATH "Carpeta de Kintsugi")
-    set(KINTSUGI_TRAMA_API_DIR "${KINTSUGI_DIR}/include/trama")
+    set(KINTSUGI_TRAMA_API_DIR "${KINTSUGI_DIR}/kit/trama-api")
 endif()
 
 add_library(karakuri_core STATIC src/batch.c src/images.c src/input.c src/timing.c)

@@ -59,7 +59,7 @@ sirve para suavizar el movimiento si la pantalla va más rápido que `rate`.
 
 ## Cómo funciona
 
-- **No enlaza Trama ni SDL.** Usa `set_layer` (`include/trama/trama_host.h` de Kintsugi)
+- **No enlaza Trama ni SDL.** Usa `set_layer` (`kit/trama-api/trama_host.h` de Kintsugi)
   para poner una capa (`trama_layer.h`) en la ventana que abre
   `trama.window`. Trama pinta la interfaz en una textura transparente, que
   solo se repinta si cambia (`src/gl_layer.c` de Trama), y la mezcla encima.
