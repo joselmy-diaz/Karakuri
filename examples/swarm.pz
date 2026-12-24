@@ -1,0 +1,88 @@
+// Miles de naves a la vez, con la interfaz de Trama encima.
+//   kintsugictl examples/swarm.pz                    (2000 naves, sin esperar al monitor)
+//   kintsugictl examples/swarm.pz -- 10000 vsync     (10000, al ritmo del monitor)
+// Los datos van en listas de números, una por propiedad (xs, ys...):
+// karakuri.sprites las dibuja de una vez, sin una llamada por nave.
+!# import "karakuri"
+!# import "trama"
+
+var COUNT = number(args()[0] ?? "20000");
+var VSYNC = (args()[1] ?? "") == "vsync";
+var TAU = math.pi() * 2;
+
+var ship = karakuri.pixels([
+    "...ww...",
+    "...ww...",
+    "..wbbw..",
+    "..wbbw..",
+    ".wwwwww.",
+    "wwwwwwww",
+    "ww.oo.ww",
+    "...oo..."
+], {w: "#dfe8ff", b: "#4aa8ff", o: "#ff9a3c"});
+
+var xs = [];
+var ys = [];
+var vx = [];
+var vy = [];
+var angles = [];
+for i in COUNT {
+    var a = math.random() * TAU;
+    var speed = 40 + math.random() * 160;
+    xs.push(math.random() * 1280);
+    ys.push(math.random() * 720);
+    vx.push(math.cos(a) * speed);
+    vy.push(math.sin(a) * speed);
+    angles.push(a + TAU / 4);
+}
+
+// Rebotan en los bordes.
+function move(xs, ys, vx, vy, angles, count, dt, half) {
+    for (var i = 0; i < count; i += 1) {
+        var x = xs[i] + vx[i] * dt;
+        var y = ys[i] + vy[i] * dt;
+        if ((x < 0 && vx[i] < 0) || (x > 1280 && vx[i] > 0)) {
+            vx[i] = 0 - vx[i];
+            angles[i] = 0 - angles[i];
+        }
+        if ((y < 0 && vy[i] < 0) || (y > 720 && vy[i] > 0)) {
+            vy[i] = 0 - vy[i];
+            angles[i] = half - angles[i];
+        }
+        xs[i] = x;
+        ys[i] = y;
+    }
+}
+
+// El marcador: cambia dos veces por segundo, no en cada paso.
+var fps = 0;
+var slow = 0;
+var since = 0;
+function update(dt) {
+    move(xs, ys, vx, vy, angles, COUNT, dt, TAU / 2);
+    since += dt;
+    if (since < 0.5) return;
+    since = 0;
+    var s = karakuri.stats();
+    fps = math.round(s.fps);
+    slow = math.round(s.slow_ms * 100) / 100;
+}
+
+function draw() { karakuri.sprites(ship, xs, ys, angles, 2); }
+
+function Hud() {
+    return <column p-4>
+        <column bg-surface/80 rounded-lg p-4 gap-1 w-64 h-auto>
+            <text size="22">{fps} FPS</text>
+            <text size="14">{COUNT} ships</text>
+            <text size="14">1% slowest: {slow} ms</text>
+        </column>
+    </column>;
+}
+
+karakuri.window(Hud, {title: "Swarm", width: 1280, height: 720, background: "#0b1020", vsync: VSYNC, update, draw});
+
+var s = karakuri.stats();
+function ms(x) { return math.round(x * 100) / 100; }
+console.log(`${COUNT} ships: ${math.round(s.fps)} FPS, ${ms(s.frame_ms)} ms, 1% slowest ${ms(s.slow_ms)} ms, ` +
+            `worst ${ms(s.worst_ms)} ms, ${s.sprites} sprites in ${s.draw_calls} draw call(s)`);

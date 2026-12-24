@@ -1,0 +1,193 @@
+// Breakout: un juego pequeño completo con Karakuri.
+//   kintsugictl examples/breakout.pz
+// La pala sigue al ratón, o se mueve con las flechas (o A y D). Un clic o
+// Space lanza la bola y empieza otra partida; P, la pausa. El marcador y los carteles son de Trama.
+// El campo llena la ventana, tenga el tamaño que tenga (fit: "expand").
+!# import "karakuri"
+!# import "trama"
+
+var WIDTH = 800;
+var HEIGHT = 600;
+var COLUMNS = 10;
+var ROWS = 6;
+var BRICK_W = 72;   // cambian con la ventana (resize)
+var BRICK_H = 22;
+var LEFT = 40;
+var TOP = 80;
+var COLORS = ["#ff5d5d", "#ff9a4d", "#ffd34d", "#6fdc7a", "#4db8ff", "#a884ff"];
+
+var ball_image = karakuri.pixels([
+    "..wwww..",
+    ".wwwwww.",
+    "wwwwwwww",
+    "wwwwwwww",
+    "wwwwwwww",
+    "wwwwwwwg",
+    ".wwwwgg.",
+    "..gggg.."
+], {w: "#ffffff", g: "#b8c4e0"});
+
+var paddle = {x: WIDTH / 2, y: 550, w: 110, h: 14};
+var ball = {x: 0, y: 0, vx: 0, vy: 0, r: 8};
+var bricks = [];
+
+// Lo que ve la interfaz.
+var score = 0;
+var lives = 3;
+var screen = "ready";   // ready, playing, paused, won, lost
+
+// La ventana cambió: el campo se estira y todo conserva su sitio.
+function resize() {
+    var view = karakuri.view();
+    if (view.width == WIDTH && view.height == HEIGHT) return;
+    paddle.x = paddle.x * view.width / WIDTH;
+    ball.x = ball.x * view.width / WIDTH;
+    ball.y = ball.y * view.height / HEIGHT;
+    WIDTH = view.width;
+    HEIGHT = view.height;
+    paddle.y = HEIGHT - 50;
+    BRICK_W = (WIDTH - LEFT * 2) / COLUMNS;
+}
+
+function new_game() {
+    bricks = [];
+    for row in ROWS {
+        for col in COLUMNS {
+            bricks.push({col: col, row: row, alive: true});
+        }
+    }
+    score = 0;
+    lives = 3;
+    screen = "ready";
+}
+
+function launch() {
+    ball.vx = (math.random() - 0.5) * 240;
+    ball.vy = -380;
+    screen = "playing";
+}
+
+// ¿Toca la bola el rectángulo? Da por qué lado entró: "x", "y" o null.
+function hit(x, y, w, h) {
+    var dx = ball.x - (x + w / 2);
+    var dy = ball.y - (y + h / 2);
+    var over_x = w / 2 + ball.r - math.abs(dx);
+    var over_y = h / 2 + ball.r - math.abs(dy);
+    if (over_x <= 0 || over_y <= 0) return null;
+    return over_x < over_y ? "x" : "y";
+}
+
+var mouse_x = null;   // dónde estaba el ratón en el paso anterior
+
+function move_paddle(dt) {
+    // El ratón solo manda cuando se mueve: así no pelea con las flechas.
+    var x = karakuri.mouse().x;
+    if (mouse_x != null && x != mouse_x) paddle.x = x;
+    mouse_x = x;
+    var way = 0;
+    if (karakuri.down("Left") || karakuri.down("A")) way -= 1;
+    if (karakuri.down("Right") || karakuri.down("D")) way += 1;
+    paddle.x = math.clamp(paddle.x + way * 560 * dt, paddle.w / 2, WIDTH - paddle.w / 2);
+}
+
+function break_bricks() {
+    for (brick in bricks) {
+        if (!brick.alive) continue;
+        var x = LEFT + brick.col * BRICK_W;
+        var y = TOP + brick.row * BRICK_H;
+        var side = hit(x, y, BRICK_W - 4, BRICK_H - 4);
+        if (side == null) continue;
+        brick.alive = false;
+        score += (ROWS - brick.row) * 10;
+        // Se aleja del ladrillo: así no rebota dos veces en el mismo sitio.
+        if (side == "x") {
+            var way = ball.x < x + BRICK_W / 2 ? -1 : 1;
+            ball.vx = way * math.abs(ball.vx);
+        } else {
+            var way = ball.y < y + BRICK_H / 2 ? -1 : 1;
+            ball.vy = way * math.abs(ball.vy);
+        }
+        if (bricks.filter(b => b.alive).length == 0) screen = "won";
+        return;
+    }
+}
+
+function move_ball(dt) {
+    ball.x += ball.vx * dt;
+    ball.y += ball.vy * dt;
+    if (ball.x < ball.r) ball.vx = math.abs(ball.vx);
+    if (ball.x > WIDTH - ball.r) ball.vx = 0 - math.abs(ball.vx);
+    if (ball.y < ball.r) ball.vy = math.abs(ball.vy);
+    if (ball.vy > 0 && hit(paddle.x - paddle.w / 2, paddle.y, paddle.w, paddle.h) != null) {
+        // Según dónde da en la pala, sale más o menos inclinada; y un poco más rápida.
+        ball.vx = (ball.x - paddle.x) / (paddle.w / 2) * 340;
+        ball.vy = 0 - math.min(math.abs(ball.vy) * 1.02, 640);
+    }
+    if (ball.y > HEIGHT + 20) {
+        lives -= 1;
+        screen = lives > 0 ? "ready" : "lost";
+    }
+}
+
+function update(dt) {
+    resize();
+    if (karakuri.pressed("P")) {
+        if (screen == "playing") {
+            screen = "paused";
+        } else if (screen == "paused") {
+            screen = "playing";
+        }
+    }
+    if (screen == "paused") return;
+    var go = karakuri.pressed("Space") || karakuri.mouse().pressed;
+    if ((screen == "won" || screen == "lost") && go) {
+        new_game();
+        return;
+    }
+    move_paddle(dt);
+    if (screen == "ready") {
+        ball.x = paddle.x;
+        ball.y = paddle.y - ball.r - 1;
+        if (go) launch();
+    } else if (screen == "playing") {
+        move_ball(dt);
+        break_bricks();
+    }
+}
+
+function draw() {
+    for (brick in bricks) {
+        if (!brick.alive) continue;
+        karakuri.rect(LEFT + brick.col * BRICK_W, TOP + brick.row * BRICK_H, BRICK_W - 4, BRICK_H - 4,
+                      COLORS[brick.row]);
+    }
+    karakuri.rect(paddle.x - paddle.w / 2, paddle.y, paddle.w, paddle.h, "#e8edff");
+    karakuri.sprite(ball_image, ball.x, ball.y, 0, 2);
+}
+
+function message() {
+    switch (screen) {
+        case "ready": return "Click or press Space";
+        case "paused": return "Paused";
+        case "won": return "You win! Click to play again";
+        case "lost": return "Game over. Click to play again";
+    }
+    return "";
+}
+
+function Hud() {
+    var text = message();
+    return <column p-4 gap-4 w-full h-full>
+        <row justify-between w-full h-auto>
+            <text size="28">Score {score}</text>
+            <text size="28">Lives {lives}</text>
+        </row>
+        {text != "" && <column items-center justify-center w-full h-full>
+            <column bg-surface/90 rounded-lg p-6 w-auto h-auto><text size="34">{text}</text></column>
+        </column>}
+    </column>;
+}
+
+new_game();
+karakuri.window(Hud, {title: "Breakout", width: WIDTH, height: HEIGHT, background: "#10131f", fit: "expand",
+                      update, draw});

@@ -1,0 +1,1088 @@
+// La arena de los gusanos: ocho familias compiten por las bolitas. La energía
+// baja a cada paso, cada vez más deprisa; quien no come, muere de hambre, y
+// cada bolita da la vida que tiene (cuanto más grande, más);
+// quien llena su barra tiene cuatro hijos: dos iguales a él y dos distintos,
+// con otro color (y una raya del de su familia) y algo cambiado en su red. También se puede morder a los de
+// otra familia y robarles energía. No hay bordes: quien sale por un lado entra
+// por el contrario, y las redes también ven a través. Cada hijo alarga la barra
+// de vida de quien lo tiene. Gana la última familia que queda, y sigue sola
+// mientras aguante: el hambre tiene un tope y una buena red puede no morir. Las
+// mueven redes neuronales que aprenden solas mientras miras.
+//   kintsugictl examples/worm.pz
+// Flechas (o W A S D) para entrar a jugar (si mueres, sigues con un hijo); N (o "Only networks"),
+// que jueguen solo las redes: la última ganadora, en la familia 1, contra siete
+// mutaciones suyas, con otros pesos y algunas neuronas con otro código; E (o "All
+// equal"), partida nueva con las ocho familias iguales, con la red que se mira;
+// espacio, pausa; "." un ciclo; + y -, más o menos rápido (o "Cycle", en
+// milisegundos). "Limit" son los segundos de cada partida (0: sin límite): al
+// acabarse, gana la familia con más gusanos y, si empatan, con más energía. "Learn" son los núcleos que se
+// dedican a aprender, con una partida en cada uno: a cero, no aprenden. Mientras un campo tiene el foco, las teclas son suyas: un clic en el
+// tablero las devuelve al juego. Junto al tablero,
+// una red por dentro: qué ve, qué neuronas se encienden y hacia dónde decide
+// girar. Cuanto más gruesa es una línea, más pesa esa conexión; con el ratón en
+// una neurona se ven solo las suyas, con sus pesos. Un clic abre su código.
+// La rueda del ratón amplía el sector que tiene debajo (o Z, de dos en dos) y
+// arrastrando se va a otro; abajo sale un mapa, donde un clic lleva a ese sitio. Ampliado, un
+// clic en un gusano o en su familia hace que la vista lo siga; "Whole world", o alejar, lo deja como estaba.
+// Un clic en un gusano, o en su familia en la lista, elige qué red se mira.
+// "Networks..." (o la tecla F) abre el panel para guardar y abrir redes: se
+// elige la carpeta, el archivo y en qué familia. Son .onnx: se abren con
+// cualquier programa de redes, como netron.app. Al empezar, sigue desde las
+// que haya en worm/ (net-1.onnx a net-8.onnx o, si no, winner.onnx).
+//
+// Todo es Kintsugi: worm/game.pz (las reglas), worm/evolution.pz (cómo
+// aprenden), worm/view.pz (qué parte del tablero se ve), worm/files.pz (elegir un archivo) y la biblioteca "neural" (las redes, su código y los archivos).
+!# import "karakuri"
+!# import "trama"
+!# import "fs"
+!# import "neural" in neural
+!# import "neural/onnx" in onnx
+!# import "./worm/game.pz" in arena
+!# import "./worm/evolution.pz" in evolution
+!# import "./worm/files.pz" in files
+!# import "./worm/view.pz" in view
+
+// El mundo: como poco esto; con fit: "expand", crece con la ventana (place).
+var WIDTH = 1280;
+var HEIGHT = 800;
+var BACKGROUND = "#10131f";
+var SLOWEST = 2000;             // el ciclo más largo, en milisegundos
+var HEADINGS = {Up: 0, W: 0, Right: 1, D: 1, Down: 2, S: 2, Left: 3, A: 3};
+var COLORS = ["#ffd34d", "#5ddc8c", "#4db8ff", "#ff8fb1", "#a884ff", "#ff9a4d", "#6fe3e1", "#c5d86d"];
+var HUES = [0.12, 0.4, 0.57, 0.95, 0.71, 0.07, 0.5, 0.2];   // el tono de cada uno de COLORS, de 0 a 1
+var DX = [0, 1, 0, -1];
+var DY = [-1, 0, 1, 0];
+
+var game = arena.create();
+var brains = [];                // la red de cada familia (la 0 lleva a tus hijos y te aconseja)
+var clock = neural.clock(0.1);  // un paso de los gusanos por ciclo
+var winner = null;              // la red que ganó la última partida
+var turns = [];                 // giros pedidos: dos teclas seguidas no se pierden
+var crowned = false;            // ya hay ganadora, y la partida sigue con ella
+var steps = 0;                  // los de esta partida
+var record = 0;                 // y los de la más larga
+var after = 0;                  // segundos que se queda en pantalla el resultado
+var seconds = 0;
+var HOME = "./worm";            // donde se guardan si no se elige otra carpeta
+
+// Lo que ve la interfaz.
+var player = "networks";        // o "you": uno de la familia 0
+var cycle = 100;                // milisegundos
+var learning = math.max(1, evolution.CORES - 2);   // núcleos que aprenden (los demás, para el juego)
+var limit = 0;                  // segundos de cada partida (0: hasta que quede una familia)
+var played = 0;                 // los que lleva esta, sin contar las pausas
+var time_left = 0;              // los que le quedan, enteros (lo que se ve)
+var paused = false;
+var note = "";                  // lo último que pasó (guardar, abrir...)
+var note_left = 0;
+var editing = null;             // la neurona que se edita: {layer, n}
+var choosing = false;           // el panel de guardar y abrir redes
+var was_paused = false;         // y si ya estaba en pausa al abrirlo
+var about = "";                 // cómo es la red del archivo elegido
+var sure = "";                  // lo que se hará si se pulsa otra vez (reemplazar...)
+var draft = "";                 // su código, mientras se escribe
+var wrong = "";                 // qué tiene mal
+var you_wins = 0;
+var net_wins = 0;
+var generation = 1;
+var average = 0;
+var message = "";
+var board = [];                 // nombre y gusanos vivos de cada familia
+var chosen = 0;                 // la familia cuya red se dibuja, se guarda y se abre
+var watched = 0;                // uno de sus gusanos: lo que ve ahora (-1: no le quedan)
+var mine = 0;                   // el que llevas tú, si juegas
+var hover = null;               // la neurona bajo el ratón: {layer, n}
+var scale = 1;                  // del mundo a la ventana
+var net_ready = false;
+var zoom = 1;                   // cuánto se amplía el tablero (view.state.zoom, para la interfaz)
+var follow = false;             // ampliado: la vista sigue al gusano que se mira, o al tuyo
+var grab = null;                // lo que se arrastra: {map, x, y, moved}
+
+// Dónde va cada cosa, en unidades del mundo. En una ventana ancha, el panel
+// está a la derecha del tablero; en una alta, debajo.
+function place(w, h) {
+    var beside = math.min(h, w - 460);
+    var below = math.min(w, h - 340);
+    if (beside >= below) {
+        var x = beside + 20;
+        return {w, h, board: beside, x: 0, y: 0, panel_x: x, panel_y: 20, panel_w: w - x - 20, history_y: 316,
+                net_x: x, net_y: 330, net_w: math.min(w - x - 20, 600), net_h: math.min(h - 338, 460)};
+    }
+    return {w, h, board: below, x: (w - below) / 2, y: 0, panel_x: 20, panel_y: below + 20, panel_w: 460,
+            history_y: h - 20, net_x: 530, net_y: below + 20, net_w: math.min(w - 550, 600), net_h: h - below - 40};
+}
+var at = place(WIDTH, HEIGHT);
+var LIST_TOP = 146;             // la clasificación, dentro del panel
+var LIST_ROW = 24;
+
+function name_of(family) { return player == "you" && family == 0 ? "You" : "Net " + (family + 1); }
+
+function update_board() {
+    board = game.families.map((one, family) => ({name: name_of(family), alive: one.alive}));
+}
+
+// El gusano con más energía de una familia (-1: ninguno), o de todas (-1).
+function strongest(family) {
+    var best = -1;
+    for (var who = 0; who < game.worms.length; who += 1) {
+        var one = game.worms[who];
+        if (!one.alive || (family >= 0 && one.family != family)) { continue; }
+        if (best < 0 || one.energy > game.worms[best].energy) { best = who; }
+    }
+    return best;
+}
+
+// Un hijo distinto: su red, con algunos pesos cambiados, y un color lejos del
+// de su padre y del de su hermano distinto. Los suyos heredan los dos.
+function make_different(child, n) {
+    child.net = evolution.vary(child.net);
+    var hue = child.hue < 0 ? HUES[child.family] : child.hue;
+    child.hue = (hue + (n + 1) / 6 + (math.random() - 0.5) * 0.16 + 1) % 1;
+}
+
+// La red que se mira: la del gusano elegido o, si no queda, la de su familia.
+function shown_net() {
+    return watched >= 0 && game.worms[watched].net ? game.worms[watched].net : brains[chosen];
+}
+
+function restart(who) {
+    player = who;
+    brains = evolution.state.best;
+    game = arena.create({nets: brains, vary: make_different});
+    turns = [];
+    after = 0;
+    crowned = false;
+    steps = 0;
+    played = 0;
+    time_left = limit;
+    message = brains.length > 0 ? "" : "Learning...";
+    mine = 0;
+    if (who == "you") {
+        chosen = 0;
+        follow = true;
+    }
+    watched = chosen;   // al empezar, cada familia tiene el gusano de su número
+    update_board();
+}
+
+// Solo redes: la ganadora (si aún no hay, la que va mejor) tal cual en la
+// familia 0 y, en las demás, mutaciones suyas. También se aprende desde ellas.
+function only_networks() {
+    var leader = strongest(-1);
+    var net = winner ?? (leader >= 0 && game.worms[leader].net ? game.worms[leader].net : null);
+    if (net == null) {   // aún no hay ninguna
+        restart("networks");
+        return;
+    }
+    var from = winner != null ? "the winner" : "the leader";
+    evolution.seed(COLORS.map((color, family) => ({family, net: family == 0 ? net : evolution.mutate(net)})));
+    chosen = 0;
+    restart("networks");
+    say("Net 1 is " + from + "; the others, mutations of it");
+}
+
+// Las ocho familias con la misma red, la que se mira: así solo cuentan el sitio,
+// la suerte y los hijos distintos. También se aprende desde ella.
+function all_equal() {
+    if (brains.length == 0) { return; }   // aún no hay ninguna
+    var net = shown_net();
+    var name = name_of(chosen);
+    evolution.seed(COLORS.map((color, family) => ({family, net})));
+    restart(player);
+    say("Every family has the network of " + name);
+}
+
+function say(text) {
+    note = text;
+    note_left = 4;
+}
+
+function pause(on) {
+    paused = on;
+    clock.paused = on;
+}
+
+function one_cycle() {
+    pause(true);
+    neural.step(clock);
+}
+
+// El tiempo de cada ciclo: de 10 ms a SLOWEST.
+function set_cycle() { clock.cycle = cycle / 1000; }
+
+function change_cycle(times) {
+    cycle = math.round(math.clamp(cycle * times, 10, SLOWEST));
+    set_cycle();
+}
+
+// El archivo de una familia en una carpeta.
+function path_of(folder, family) { return folder + "/net-" + (family + 1) + ".onnx"; }
+
+// Una ruta para leerla: sin "./".
+function short(path) { return path.startsWith("./") ? path.slice(2) : path; }
+
+// La red de un archivo, o null (y dice por qué).
+function open(path) {
+    var net = onnx.load(path);
+    if (net == null) {
+        say(onnx.error());
+    } else if (!evolution.fits(net)) {
+        say(short(path) + " is for something else: " + net.sizes.join(", "));
+        net = null;
+    } else {
+        net.inputs = evolution.INPUTS;   // las guardadas antes las llamaban de otra forma
+    }
+    return net;
+}
+
+// Todas las familias, desde una red: ella y hijas suyas.
+function open_everywhere(path) {
+    var net = open(path);
+    if (net == null) { return false; }
+    winner = net;
+    evolution.seed([{family: chosen, net}]);
+    restart(player);
+    say("Learning goes on from " + short(path));
+    return true;
+}
+
+// Entra en la familia elegida ya, en esta partida, y aprende con las demás.
+function open_chosen(path) {
+    var net = open(path);
+    if (net == null) { return false; }
+    evolution.add(net, chosen);
+    if (brains.length > 0) { brains[chosen] = net; }
+    for (one in game.worms) {
+        if (one.family != chosen) { continue; }
+        one.net = net;
+        one.hue = -1;
+    }
+    say("Net " + (chosen + 1) + " is now " + short(path));
+    return true;
+}
+
+// Las de una carpeta, cada una en su familia. Las que falten son hijas de estas.
+function open_set(folder) {
+    var saved = [];
+    var found = 0;
+    for (var family = 0; family < arena.FAMILIES; family += 1) {
+        var path = path_of(folder, family);
+        if (!fs.exists(path)) { continue; }
+        found += 1;
+        var net = open(path);
+        if (net != null) { saved.push({family, net}); }
+    }
+    if (saved.length == 0) {
+        if (found == 0) { say("There is no net-1.onnx to net-8.onnx in " + short(folder)); }
+        return false;
+    }
+    evolution.seed(saved);
+    restart(player);
+    say("Learning goes on from " + saved.length + " networks in " + short(folder));
+    return true;
+}
+
+// ------------------------------------------- el panel de guardar y abrir
+
+function open_files() {
+    if (editing != null) { close_editor(); }
+    was_paused = paused;
+    pause(true);
+    choosing = true;
+    about = "";
+    sure = "";
+    files.show(files.state.listed == "" ? HOME : files.state.listed, "net-" + (chosen + 1) + ".onnx");
+}
+
+function close_files() {
+    choosing = false;
+    pause(was_paused);
+}
+
+function choose_family(family) {
+    chosen = family;
+    watched = family == 0 && player == "you" ? mine : strongest(family);
+    follow = true;   // si está ampliado, la vista va con él
+    files.suggest("net-" + (family + 1) + ".onnx");
+}
+
+// Qué hay en el archivo elegido (los grandes no: son de otra cosa).
+function look_at(path, size) {
+    var net = size < 200000 ? onnx.load(path) : null;
+    if (net == null) {
+        about = size < 200000 ? onnx.error() : "Too big for this game";
+    } else {
+        about = "Layers: " + net.sizes.join(", ") + (evolution.fits(net) ? "" : ". It is for something else");
+    }
+}
+
+// Una red para abrirla con `how`. Si va bien, el panel se cierra para verla.
+function open_file(how) {
+    var path = files.path();
+    if (path == "") {
+        say("Choose a file");
+    } else if (how(path)) {
+        close_files();
+    }
+}
+
+// ¿Se puede guardar? Para reemplazar o crear una carpeta, hay que pulsar dos veces.
+function may_save(what, paths) {
+    var there = paths.filter(path => fs.exists(path));
+    var ask = !files.folder_exists() ? "There is no folder " + short(files.folder()) + ": press again to create it"
+            : there.length > 0 ? (there.length == 1 ? short(there[0]) + " exists" : there.length + " files exist") + ": press again to replace"
+            : "";
+    var key = what + " " + paths.join(" ");
+    if (ask != "" && sure != key) {
+        sure = key;
+        say(ask);
+        return false;
+    }
+    sure = "";
+    if (!files.folder_exists()) { fs.mkdir(files.folder()); }
+    return true;
+}
+
+// Guarda unas redes, [{net, path}].
+function save(what, list) {
+    if (list.length == 0 || list.some(one => !one.net)) {
+        say("There is no network yet");
+        return;
+    }
+    if (!may_save(what, list.map(one => one.path))) { return; }
+    for (one in list) {
+        if (!onnx.save(one.net, one.path)) {
+            say(onnx.error());
+            return;
+        }
+    }
+    say(list.length == 1 ? "Saved in " + short(list[0].path) : "Saved " + list.length + " networks in " + short(files.folder()));
+    files.refresh();
+}
+
+function save_file(what, net) {
+    var path = files.path();
+    if (path == "") {
+        say("Write a name for the file");
+    } else {
+        save(what, [{net: net ?? false, path}]);
+    }
+}
+
+function save_set() { save("set", brains.map((net, family) => ({net, path: path_of(files.folder(), family)}))); }
+
+// Abre el editor de una neurona, en pausa.
+function edit(layer, n) {
+    editing = {layer, n};
+    draft = shown_net().code[layer][n];
+    wrong = "";
+    pause(true);
+}
+
+function close_editor() {
+    editing = null;
+    pause(false);
+}
+
+function apply_code(code) {
+    draft = code;
+    wrong = evolution.set_code(editing.layer, editing.n, code) ?? "";
+    if (wrong != "") { return; }
+    // Las de esta partida pueden ser de una generación anterior.
+    for (net in brains) { neural.set_code(net, editing.layer, editing.n, code); }
+    for (one in game.worms) {
+        if (one.net) { neural.set_code(one.net, editing.layer, editing.n, code); }
+    }
+    draft = shown_net().code[editing.layer][editing.n];
+}
+
+// La neurona que hay en un punto, o null.
+function neuron_at(x, y) {
+    if (!net_ready) { return null; }
+    var net = shown_net();
+    var reach = neuron_size(net) + 3;
+    for (var layer = 0; layer < net.sizes.length; layer += 1) {
+        for (var n = 0; n < net.sizes[layer]; n += 1) {
+            var p = spot(net, layer, n);
+            if (math.hypot(x - p.x, y - p.y) < reach) { return {layer, n}; }
+        }
+    }
+    return null;
+}
+
+// La familia de la lista que hay en un punto (-1: ninguna).
+function family_at(x, y) {
+    var row = math.floor((y - at.panel_y - LIST_TOP) / LIST_ROW);
+    if (row >= 0 && row < 4 && x >= at.panel_x && x < at.panel_x + at.panel_w) {
+        return row + (x < at.panel_x + at.panel_w / 2 ? 0 : 4);
+    }
+    return -1;
+}
+
+// El gusano que hay en un punto del tablero (-1: ninguno).
+function worm_at(x, y) {
+    if (!view.inside(x, y)) { return -1; }
+    var cell = view.cell_at(x, y);
+    for (var who = 0; who < game.worms.length; who += 1) {
+        var one = game.worms[who];
+        if (!one.alive) { continue; }
+        for (place_of in one.body) {
+            var dx = arena.across(cell.x, place_of % arena.SIZE + 0.5);
+            var dy = arena.across(cell.y, math.floor(place_of / arena.SIZE) + 0.5);
+            if (math.hypot(dx, dy) < 1) { return who; }
+        }
+    }
+    return -1;
+}
+
+// ------------------------------------------------------- ampliar un sector
+
+function zoom_by(times, x, y) {
+    if (!view.inside(x, y)) {   // desde el teclado, con el ratón en otra parte
+        x = at.x + at.board / 2;
+        y = at.y + at.board / 2;
+    }
+    view.zoom_at(x, y, times);
+    zoom = view.state.zoom;
+}
+
+function whole_world() {
+    view.whole();
+    zoom = 1;
+}
+
+function read_wheel(e) {
+    var mouse = karakuri.mouse();
+    if (choosing || editing != null || e.dy == 0 || !view.inside(mouse.x, mouse.y)) { return; }
+    zoom_by(e.dy > 0 ? 1.25 : 0.8, mouse.x, mouse.y);
+}
+
+// ¿Está el ratón en el botón "Whole world"? El clic es suyo.
+function on_whole(x, y) { return zoom > 1 && x > at.x + at.board - 150 && y < at.y + 50; }
+
+// Arrastrar el tablero ampliado, o el sector en el mapa.
+function read_drag(mouse) {
+    if (!mouse.down || zoom == 1 || choosing || editing != null) {
+        grab = null;
+        return;
+    }
+    if (mouse.pressed) {
+        grab = view.inside(mouse.x, mouse.y) && !on_whole(mouse.x, mouse.y)
+             ? {map: view.on_map(mouse.x, mouse.y, false) != null, x: mouse.x, y: mouse.y, moved: false} : null;
+    }
+    if (grab == null) { return; }
+    if (grab.map) {
+        var cell = view.on_map(mouse.x, mouse.y, true);
+        follow = false;
+        view.center(cell.x, cell.y);
+        return;
+    }
+    var dx = mouse.x - grab.x;
+    var dy = mouse.y - grab.y;
+    if (!grab.moved && math.hypot(dx, dy) < 5) { return; }   // aún es un clic
+    grab.moved = true;
+    follow = false;
+    view.drag(dx, dy);
+    grab.x = mouse.x;
+    grab.y = mouse.y;
+}
+
+// La vista, con el gusano que se sigue en medio.
+function follow_worm(between) {
+    var who = player == "you" ? mine : watched;
+    if (!follow || zoom == 1 || who < 0 || !game.worms[who].alive) { return; }
+    var one = game.worms[who];
+    var before = one.body[one.body.length - 2];
+    var part = one.moved ? between : 1;
+    var x = before % arena.SIZE;
+    var y = math.floor(before / arena.SIZE);
+    view.center(x + arena.across(x, one.x) * part + 0.5, y + arena.across(y, one.y) * part + 0.5);
+}
+
+function read_mouse() {
+    var mouse = karakuri.mouse();
+    read_drag(mouse);
+    var over = neuron_at(mouse.x, mouse.y);
+    // Solo si cambia: cada cambio vuelve a pintar la interfaz.
+    if (over?.layer != hover?.layer || over?.n != hover?.n) { hover = over; }
+    if (!mouse.pressed) { return; }
+    if (over != null && !choosing) {
+        if (over.layer > 0) { edit(over.layer, over.n); }
+    } else if (editing == null) {
+        var family = family_at(mouse.x, mouse.y);
+        if (family >= 0) {
+            choose_family(family);
+        } else if (!choosing && !on_whole(mouse.x, mouse.y) && !grab?.map) {   // el panel tapa el tablero
+            var who = worm_at(mouse.x, mouse.y);
+            if (who >= 0) {
+                chosen = game.worms[who].family;
+                watched = who;
+                follow = true;
+            }
+        }
+    }
+}
+
+// Una tecla (onkeydown). Con el foco en un campo, es para él.
+function read_key(e) {
+    var key = e.key;
+    if (key == "Escape" && editing != null) { close_editor(); } else if (key == "Escape" && choosing) { close_files(); }
+    if (e.field || editing != null || choosing) { return; }
+    if (HEADINGS[key] != null) {
+        if (player != "you") { restart("you"); }
+        var way = HEADINGS[key];
+        var last = turns.length > 0 ? turns[turns.length - 1] : game.worms[mine].heading;
+        // Ni el mismo rumbo ni media vuelta (chocaría consigo mismo).
+        if (way % 2 != last % 2 && turns.length < 2) { turns.push(way); }
+    }
+    if (key == "N") { only_networks(); }
+    if (key == "E") { all_equal(); }
+    if (key == "F") { open_files(); }
+    if (key == "Z") {   // el doble cada vez y, al llegar al final, entero
+        var mouse = karakuri.mouse();
+        if (zoom >= 8) { whole_world(); } else { zoom_by(2, mouse.x, mouse.y); }
+    }
+    if (key == "Space") { pause(!paused); }
+    if (key == ".") { one_cycle(); }
+    if (["+", "Keypad +", "="].includes(key)) { change_cycle(0.8); }
+    if (["-", "Keypad -"].includes(key)) { change_cycle(1.25); }
+}
+
+function next_headings() {
+    return game.worms.map((one, who) => {
+        if (!one.alive) { return 0; }
+        if (who == mine && player == "you") { return turns.length > 0 ? turns.shift() : one.heading; }
+        return evolution.choose(one.net, game, who);
+    });
+}
+
+function finish(text) {
+    after = 3;
+    message = text;
+}
+
+function count_win(yours) {
+    if (yours) {
+        you_wins += 1;
+    } else {
+        net_wins += 1;
+    }
+}
+
+// Una familia gana: se cuenta y, si no es la tuya, su red es la ganadora.
+function crown(family) {
+    crowned = true;
+    var yours = family == 0 && player == "you";
+    if (!yours) { winner = game.worms[strongest(family)].net; }
+    count_win(yours);
+    return yours;
+}
+
+// La familia que va ganando: la que tiene más gusanos y, si empatan, más energía.
+function leading() {
+    var energy = COLORS.map(color => 0);
+    for (one in game.worms) {
+        if (one.alive) { energy[one.family] += one.energy; }
+    }
+    var best = 0;
+    for (var family = 1; family < arena.FAMILIES; family += 1) {
+        var more = game.families[family].alive - game.families[best].alive;
+        if (more > 0 || (more == 0 && energy[family] > energy[best])) { best = family; }
+    }
+    return best;
+}
+
+// Al cambiar el límite se cuenta desde ahora, con dos segundos más para acabar
+// de escribirlo (el 1 de 120 no es un límite de un segundo).
+function set_limit() {
+    played = -2;
+    time_left = limit;
+}
+
+function check_time(dt) {
+    if (limit == 0 || after > 0) { return; }
+    played += dt;
+    var left = math.clamp(math.ceil(limit - played), 0, limit);
+    if (left != time_left) { time_left = left; }   // solo si cambia: vuelve a pintar la interfaz
+    if (played < limit) { return; }
+    if (crowned) {   // ya había ganado: seguía sola
+        finish("Time is up");
+        return;
+    }
+    var family = leading();
+    var alive = game.families[family].alive;
+    var yours = crown(family);
+    finish("Time is up: " + (yours ? "you win" : name_of(family) + " wins") + " with " + alive + (alive == 1 ? " worm" : " worms"));
+}
+
+// Gana la última familia que queda, y sigue jugando. Acaba cuando no queda
+// nadie, o cuando cae la tuya.
+function check_end() {
+    steps = game.steps;
+    record = math.max(record, steps);
+    if (game.left == 1 && !crowned) {
+        var last = game.families.findIndex(one => one.alive > 0);
+        var yours = crown(last);
+        say(yours ? "You win! How long can you last?" : name_of(last) + " wins, and goes on alone");
+    }
+    if (player == "you" && game.families[0].alive == 0) {
+        if (crowned) {
+            finish("You lasted " + steps + " steps");
+        } else {
+            count_win(false);
+            finish("You starved: " + (game.left + 1) + " of " + arena.FAMILIES);
+        }
+    } else if (game.alive == 0) {
+        finish("Nobody is left after " + steps + " steps");
+    } else {
+        if (player == "you" && !game.worms[mine].alive) {
+            // Sigues con el más fuerte de tus hijos.
+            if (watched == mine) { watched = strongest(0); }
+            mine = strongest(0);
+            turns = [];
+        }
+        if (watched >= 0 && !game.worms[watched].alive) {
+            watched = strongest(chosen);
+            if (watched < 0) {   // no queda nadie: se mira a otra familia
+                watched = strongest(-1);
+                chosen = game.worms[watched].family;
+            }
+        }
+    }
+}
+
+function update(dt) {
+    if (note_left > 0) {
+        note_left -= dt;
+        if (note_left <= 0) { note = ""; }
+    }
+    read_mouse();
+    if (paused && clock.once == 0) { return; }
+    seconds += dt;
+    if (after > 0) {
+        after -= dt;
+        if (after <= 0) { restart(player); }
+        return;
+    }
+    if (brains.length == 0) {
+        if (evolution.state.best.length > 0) { restart(player); }
+        return;
+    }
+    for i in neural.tick(clock, dt) {
+        if (after > 0) { break; }
+        arena.step(game, next_headings());
+        update_board();
+        check_end();
+    }
+    check_time(dt);
+}
+
+// ------------------------------------------------------------------ dibujar
+
+function energy_color(energy, full) { return energy > full * 0.6 ? "#5ddc8c" : energy > arena.HUNGRY ? "#ffd34d" : "#ff5d5d"; }
+
+// Un color vivo de ese tono (0 a 1: rojo, amarillo, verde, azul, rosa y rojo).
+function hue_color(hue) {
+    var part = shift => math.round(255 * (0.35 + 0.65 * math.clamp(math.abs((hue + shift) % 1 * 6 - 3) - 1, 0, 1)));
+    return part(0) * 65536 + part(2 / 3) * 256 + part(1 / 3);
+}
+
+// Un gusano. Si está cruzando un borde se dibuja también en el lado contrario.
+function draw_worm(who, cell, between) {
+    var one = game.worms[who];
+    if (!one.alive) { return; }
+    var part = one.moved ? between : 1;   // entre la casilla de antes y la de ahora
+    // Sus puntos, seguidos: al cruzar un borde continúan por fuera del tablero.
+    var xs = [];
+    var ys = [];
+    var x = one.body[0] % arena.SIZE;
+    var y = math.floor(one.body[0] / arena.SIZE);
+    for (var k = 1; k < one.body.length; k += 1) {
+        var to = one.body[k];
+        var dx = arena.across((x + arena.SIZE) % arena.SIZE, to % arena.SIZE);
+        var dy = arena.across((y + arena.SIZE) % arena.SIZE, math.floor(to / arena.SIZE));
+        xs.push((x + dx * part + 0.5) * cell);
+        ys.push((y + dy * part + 0.5) * cell);
+        x += dx;
+        y += dy;
+    }
+    // Desde la esquina que se ve.
+    var shift_x = view.state.x * cell;
+    var shift_y = view.state.y * cell;
+    var world = arena.SIZE * cell;
+    var left = math.min(...xs) - shift_x;
+    var right = math.max(...xs) - shift_x;
+    var top = math.min(...ys) - shift_y;
+    var bottom = math.max(...ys) - shift_y;
+    for (across in [-world, 0, world]) {
+        if (right + across < -cell || left + across > at.board + cell) { continue; }
+        for (down in [-world, 0, world]) {
+            if (bottom + down < -cell || top + down > at.board + cell) { continue; }
+            draw_body(who, xs, ys, at.x + across - shift_x, at.y + down - shift_y, cell);
+        }
+    }
+}
+
+function draw_body(who, xs, ys, left, top, cell) {
+    var one = game.worms[who];
+    var color = one.hue < 0 ? COLORS[one.family] : hue_color(one.hue);
+    // Con hambre, parpadea.
+    var hungry = one.energy < arena.HUNGRY;
+    var glow = hungry ? 0.6 + 0.4 * math.sin(seconds * 12) : 1;
+    var length = one.body.length;
+    var px = 0;
+    var py = 0;
+    for (var k = 1; k < length; k += 1) {
+        var x = left + xs[k - 1];
+        var y = top + ys[k - 1];
+        var radius = cell * (0.3 + 0.24 * k / length);
+        if (k > 1) { karakuri.line(px, py, x, y, radius * 1.8, color, glow); }
+        karakuri.circle(x, y, radius, color, glow);
+        px = x;
+        py = y;
+    }
+    // Un hijo distinto lleva una raya del color de su familia.
+    if (one.hue >= 0) {
+        for (var k = 1; k < xs.length; k += 1) {
+            karakuri.line(left + xs[k - 1], top + ys[k - 1], left + xs[k], top + ys[k], cell * 0.28, COLORS[one.family], glow);
+        }
+    }
+    // Un halo: el gusano que se mira por dentro, o tú. Rojo: lo acaban de morder.
+    if (one.safe - game.steps > arena.RESPITE - 4) { karakuri.circle(px, py, cell * 0.9, "#ff5d5d", 0.5); }
+    if (who == watched || (player == "you" && who == mine)) { karakuri.circle(px, py, cell * 1.5, "#ffffff", 0.22); }
+    // Recién nacido: un aro que se cierra.
+    var age = game.steps - one.born;
+    if (age < 8) { karakuri.circle(px, py, cell * (2.4 - age * 0.25), color, 0.3); }
+    // Los ojos, hacia donde mira.
+    var dx = DX[one.heading] * cell;
+    var dy = DY[one.heading] * cell;
+    for (side in [-1, 1]) {
+        var ex = px + dx * 0.16 - dy * 0.2 * side;
+        var ey = py + dy * 0.16 + dx * 0.2 * side;
+        karakuri.circle(ex, ey, cell * 0.14, "#ffffff");
+        karakuri.circle(ex + dx * 0.05, ey + dy * 0.05, cell * 0.08, "#10131f");
+    }
+    // Su energía, encima de la cabeza: la barra es más larga si ha tenido hijos.
+    var thick = math.max(4, cell * 0.2);
+    var wide = cell * 1.6 * one.full / arena.FULL;
+    karakuri.rect(px - wide / 2, py - cell * 0.95, wide, thick, "#000000", 0.6);
+    karakuri.rect(px - wide / 2, py - cell * 0.95, wide * one.energy / one.full, thick, energy_color(one.energy, one.full));
+}
+
+function draw_board() {
+    var between = paused ? 1 : math.clamp(clock.wait / clock.cycle, 0, 1);
+    follow_worm(between);
+    var cell = view.size();
+    karakuri.rect(at.x, at.y, at.board, at.board, "#141a2b");
+    // La primera línea que se ve de cada lado.
+    var first_x = (math.ceil(view.state.x) - view.state.x) * cell;
+    var first_y = (math.ceil(view.state.y) - view.state.y) * cell;
+    for (var i = 0; i * cell < at.board; i += 1) {
+        karakuri.rect(at.x + first_x + i * cell, at.y, 1, at.board, "#1a2136");
+        karakuri.rect(at.x, at.y + first_y + i * cell, at.board, 1, "#1a2136");
+    }
+    for (var i = 0; i < game.food_x.length; i += 1) {
+        // Más grande cuanta más vida; las mejores, con el centro blanco.
+        var life = game.food_life[i] / arena.RICHEST;
+        var radius = cell * (0.14 + 0.36 * life);
+        for (p in view.spots(game.food_x[i] + 0.5, game.food_y[i] + 0.5, 1)) {
+            karakuri.circle(p.x, p.y, radius + cell * (0.18 + 0.05 * math.sin(seconds * 4 + i)), "#ff6b6b", 0.22);
+            karakuri.circle(p.x, p.y, radius, "#ff6b6b");
+            if (life == 1) { karakuri.circle(p.x, p.y, radius * 0.45, "#ffffff"); }
+        }
+    }
+    for (var who = 0; who < game.worms.length; who += 1) { draw_worm(who, cell, between); }
+    // Lo que asoma por fuera del tablero se tapa.
+    karakuri.rect(at.x + at.board, 0, at.w - at.x - at.board, at.h, BACKGROUND);
+    karakuri.rect(0, 0, at.x, at.h, BACKGROUND);
+    karakuri.rect(0, at.y + at.board, at.w, at.h - at.y - at.board, BACKGROUND);
+    view.draw_map(game.worms, one => COLORS[one.family]);
+}
+
+// La energía del más fuerte de cada familia (o la tuya): el nombre y cuántos
+// quedan los pone la interfaz (Ranking).
+function draw_ranking() {
+    var column = at.panel_w / 2;
+    for (var family = 0; family < arena.FAMILIES; family += 1) {
+        var who = family == 0 && player == "you" ? mine : strongest(family);
+        var energy = who >= 0 ? game.worms[who].energy : 0;
+        var full = who >= 0 ? game.worms[who].full : arena.FULL;
+        var x = at.panel_x + (family < 4 ? 0 : column);
+        var y = at.panel_y + LIST_TOP + (family % 4 + 0.5) * LIST_ROW;
+        if (family == chosen) { karakuri.rect(x - 4, y - LIST_ROW / 2 + 1, column - 6, LIST_ROW - 2, "#222b47"); }
+        karakuri.circle(x + 7, y, 7, COLORS[family], who >= 0 ? 1 : 0.25);
+        karakuri.rect(x + 66, y - 5, column - 110, 10, "#2a3350");
+        karakuri.rect(x + 66, y - 5, (column - 110) * energy / full, 10, energy_color(energy, full));
+    }
+}
+
+// Dónde se dibuja una neurona. A los lados quedan las etiquetas (Labels).
+function spot(net, layer, n) {
+    return {
+        x: at.net_x + 98 + (at.net_w - 192) * layer / (net.sizes.length - 1),
+        y: at.net_y + at.net_h * (n + 0.5) / net.sizes[layer]
+    };
+}
+
+// El radio de una neurona: el que cabe en la capa con más.
+function neuron_size(net) { return math.clamp(at.net_h / math.max(...net.sizes) * 0.42, 6, 13); }
+
+// El peso de la conexión de la neurona k de la capa anterior a la n de esta.
+function weight_of(net, layer, n, k) {
+    var i = 0;
+    for (var before = 1; before < layer; before += 1) { i += net.sizes[before] * (net.sizes[before - 1] + 1); }
+    return net.weights[i + n * (net.sizes[layer - 1] + 1) + 1 + k];   // el primero es el sesgo
+}
+
+// La red. Cada línea es un peso: más gruesa cuanto mayor, azul si suma y
+// naranja si resta; brilla más cuanto más cuenta ahora. Con el ratón en una
+// neurona, solo las suyas.
+function draw_network(net) {
+    var size = neuron_size(net);
+    var heaviest = 0.001;
+    for (weight in net.weights) { heaviest = math.max(heaviest, math.abs(weight)); }
+    var w = 0;
+    for (var layer = 1; layer < net.sizes.length; layer += 1) {
+        for (var n = 0; n < net.sizes[layer]; n += 1) {
+            var to = spot(net, layer, n);
+            w += 1;   // el sesgo no se dibuja
+            for (var k = 0; k < net.sizes[layer - 1]; k += 1) {
+                var from = spot(net, layer - 1, k);
+                var weight = net.weights[w];
+                w += 1;
+                var heavy = math.abs(weight) / heaviest;
+                var signal = math.min(math.abs(weight * net.values[layer - 1][k]), 2) / 2;
+                var glow = 0.1 + heavy * 0.25 + signal * 0.6;
+                if (hover != null) {
+                    var own = (hover.layer == layer && hover.n == n) || (hover.layer == layer - 1 && hover.n == k);
+                    glow = own ? 0.9 : 0.04;
+                }
+                karakuri.line(from.x, from.y, to.x, to.y, 0.5 + heavy * 6.5, weight > 0 ? "#4db8ff" : "#ff9a4d", glow);
+            }
+        }
+    }
+    for (var layer = 0; layer < net.sizes.length; layer += 1) {
+        for (var n = 0; n < net.sizes[layer]; n += 1) {
+            var p = spot(net, layer, n);
+            var value = net.values[layer][n];
+            // Un borde: la que se edita (blanco) o con otro código (amarillo).
+            var edited = editing != null && editing.layer == layer && editing.n == n;
+            var changed = layer > 0 && net.code[layer][n] != neural.PRESETS.softsign;
+            karakuri.circle(p.x, p.y, edited ? size + 4 : size + 1.5, edited ? "#ffffff" : changed ? "#ffd34d" : "#2a3350");
+            karakuri.circle(p.x, p.y, size, "#10131f");
+            karakuri.circle(p.x, p.y, size, value > 0 ? "#4db8ff" : "#ff9a4d", math.min(0.12 + math.abs(value), 1));
+        }
+    }
+    // La decisión: un aro en la salida que manda.
+    var out = net.values[net.sizes.length - 1];
+    var way = out[0] > out[1] ? 0 : 1;
+    if (out[2] > out[way]) { way = 2; }
+    var p = spot(net, net.sizes.length - 1, way);
+    karakuri.circle(p.x, p.y, size + 6, "#ffffff", 0.35);
+}
+
+// Lo que come de media cada generación (las últimas 60).
+function draw_history(left, bottom, width, height) {
+    var all = evolution.state.history;
+    var shown = all.slice(math.max(0, all.length - 60));
+    var top = math.max(5, ...shown);
+    karakuri.rect(left, bottom, width, 1, "#2a3350");
+    for (var i = 0; i < shown.length; i += 1) {
+        var h = shown[i] / top * height;
+        karakuri.rect(left + i * width / 60, bottom - h, width / 60 - 1, h, "#5ddc8c", 0.7);
+    }
+}
+
+function draw() {
+    if (!paused && learning > 0) { evolution.work(learning); }
+    if (generation != evolution.state.generation) {
+        generation = evolution.state.generation;
+        average = math.round(evolution.state.food * 10) / 10;
+    }
+    var world = karakuri.view();
+    scale = karakuri.stats().height / world.height;
+    if (world.width != at.w || world.height != at.h) { at = place(world.width, world.height); }
+    view.place(at.x, at.y, at.board);
+    draw_board();
+    draw_ranking();
+    draw_history(at.panel_x, at.history_y, at.panel_w, 42);
+    net_ready = brains.length > 0;
+    if (!net_ready) { return; }
+    var brain = shown_net();
+    // Se vuelve a preguntar: varios comparten red, y si juegas tú se ve lo
+    // que haría en tu lugar.
+    if (watched >= 0) { evolution.choose(brain, game, watched); }
+    draw_network(brain);
+}
+
+// --------------------------------------------------------------- la interfaz
+
+// Las etiquetas, a la altura de sus neuronas. La interfaz va en unidades de
+// la ventana: por eso se multiplica todo por scale.
+function Labels({names, x, width}) {
+    return <column absolute left={x * scale} top={at.net_y * scale} width={width * scale} height={at.net_h * scale} gap-0>
+        {names.map(name => <row height={at.net_h * scale / names.length} w-full items-center>
+            <text size={13 * scale}>{name}</text>
+        </row>)}
+    </column>;
+}
+
+// Los pesos de la neurona bajo el ratón, cada uno junto a la del otro lado.
+function Weights() {
+    var net = shown_net();
+    var shown = [];
+    if (hover.layer > 0) {
+        for (var k = 0; k < net.sizes[hover.layer - 1]; k += 1) {
+            shown.push({p: spot(net, hover.layer - 1, k), weight: weight_of(net, hover.layer, hover.n, k)});
+        }
+    }
+    if (hover.layer < net.sizes.length - 1) {
+        for (var n = 0; n < net.sizes[hover.layer + 1]; n += 1) {
+            shown.push({p: spot(net, hover.layer + 1, n), weight: weight_of(net, hover.layer + 1, n, hover.n)});
+        }
+    }
+    return <>{shown.map(one => <row absolute left={(one.p.x - 18) * scale} top={(one.p.y - 8) * scale}
+                                    width={36 * scale} height={16 * scale} bg-canvas/80 rounded items-center justify-center>
+        <text size={11 * scale}>{one.weight.toFixed(2)}</text>
+    </row>)}</>;
+}
+
+// El nombre y los gusanos vivos de cuatro familias, a los lados de sus barras.
+function Ranking({first, x}) {
+    return <column absolute left={x * scale} top={(at.panel_y + LIST_TOP) * scale} width={at.panel_w / 2 * scale} gap-0 h-auto>
+        {board.slice(first, first + 4).map(one => <row height={LIST_ROW * scale} w-full items-center gap-0>
+            <spacer width={20 * scale}/>
+            <row width={(at.panel_w / 2 - 58) * scale} h-auto><text size={13 * scale}>{one.name}</text></row>
+            <text size={13 * scale}>{one.alive > 0 ? "x" + one.alive : "out"}</text>
+        </row>)}
+    </column>;
+}
+
+// fit: mide lo que su texto (si no, se reparten el ancho).
+function Choice({label, run, fit = false}) {
+    return <button onClick={run} width={fit ? "auto" : "fill"} height={30 * scale} size={13 * scale} padding={7 * scale}>{label}</button>;
+}
+
+function Small({text}) { return <text size={13 * scale} text-muted>{text}</text>; }
+
+// El editor del código de una neurona, sobre el tablero.
+function Editor() {
+    return <column absolute left={(at.x + 20) * scale} top={(at.y + 20) * scale} width={(at.board - 40) * scale}
+                   bg-surface border rounded-lg padding={16 * scale} gap={10 * scale} h-auto>
+        <text size={18 * scale}>Neuron {editing.n + 1} of layer {editing.layer}, in every network</text>
+        <text size={13 * scale} text-muted>sum is what it receives: its inputs by their weights, plus its bias</text>
+        <input bind={draft} size={15 * scale} font-mono w-full onSubmit={e => apply_code(e.value)}/>
+        {wrong != "" && <text size={13 * scale} text-danger>{wrong}</text>}
+        <row gap={8 * scale} h-auto>
+            {neural.PRESETS.keys().map(name => <Choice label={name} run={() => apply_code(name)}/>)}
+        </row>
+        <row gap={8 * scale} h-auto>
+            <Choice label="Apply" run={() => apply_code(draft)}/>
+            <Choice label="One cycle" run={one_cycle}/>
+            <Choice label="Close" run={close_editor}/>
+        </row>
+    </column>;
+}
+
+function Family({family}) {
+    var on = family == chosen;
+    return <row w-full height={30 * scale} items-center justify-center gap={5 * scale} rounded-lg border cursor-pointer
+                border-white={on} bg-primary/40={on} hover:bg-primary/20 onClick={() => choose_family(family)}>
+        <rect width={11 * scale} height={11 * scale} rounded-full color={COLORS[family]}/>
+        <text size={13 * scale}>{family + 1}</text>
+    </row>;
+}
+
+// Guardar y abrir redes, sobre el tablero: qué archivo y qué familia.
+function Networks() {
+    var name = "Net " + (chosen + 1);
+    return <column absolute left={(at.x + 20) * scale} top={(at.y + 20) * scale} width={(at.board - 40) * scale}
+                   bg-surface border rounded-lg padding={16 * scale} gap={10 * scale} h-auto>
+        <row h-auto w-full items-center justify-between>
+            <text size={18 * scale}>Networks</text>
+            <row width={70 * scale} h-auto><Choice label="Close" run={close_files}/></row>
+        </row>
+        <files.Files scale={scale} height={190} onPick={look_at}/>
+        <row h-auto w-full items-center gap={6 * scale}>
+            <row width={54 * scale} h-auto><text size={13 * scale} text-muted>Family</text></row>
+            {COLORS.map((color, family) => <Family family={family}/>)}
+        </row>
+        <row h-auto w-full gap={8 * scale}>
+            <Choice label={"Open in " + name} run={() => open_file(open_chosen)}/>
+            <Choice label="Open in every family" run={() => open_file(open_everywhere)}/>
+        </row>
+        <row h-auto w-full gap={8 * scale}>
+            <Choice label={"Save " + name} run={() => save_file("chosen", shown_net())}/>
+            <Choice label="Save last winner" run={() => winner ? save_file("winner", winner) : say("Nobody has won yet")}/>
+        </row>
+        <row h-auto w-full gap={8 * scale}>
+            <Choice label="Open the 8 of the folder" run={() => { if (open_set(files.folder())) { close_files(); } }}/>
+            <Choice label="Save the 8 in the folder" run={save_set}/>
+        </row>
+        <text size={13 * scale} text-warning={note != ""} text-muted={note == ""}>{note != "" ? note : about != "" ? about : "Choose a file, or write a new name to save"}</text>
+    </column>;
+}
+
+function Hud() {
+    return <column w-full h-full onkeydown={read_key} onwheel={read_wheel}>
+        {message != "" && <column absolute left={at.x * scale} top={at.y * scale} width={at.board * scale}
+                                  height={at.board * scale} items-center justify-center>
+            <column bg-surface/90 rounded-lg p-6 w-auto h-auto><text size={30 * scale}>{message}</text></column>
+        </column>}
+        <column absolute left={at.panel_x * scale} top={at.panel_y * scale} width={at.panel_w * scale}
+                gap={8 * scale} h-auto>
+            <row h-auto justify-between items-center>
+                <text size={20 * scale}>Wins: you {you_wins}, networks {net_wins}</text>
+                <text size={13 * scale}>{limit > 0 ? "Step " + steps + ", " + time_left + " s left" : "Step " + steps + ", record " + record}</text>
+            </row>
+            <row gap={12 * scale} h-auto items-center>
+                <Choice fit label="I play" run={() => restart("you")}/>
+                <Choice fit label="Only networks" run={only_networks}/>
+                <Choice fit label="All equal" run={all_equal}/>
+                <Choice fit label="One cycle" run={one_cycle}/>
+                <input type="checkbox" bind={paused} width={20 * scale} height={20 * scale} onChange={e => pause(e.value)}/>
+                <text size={13 * scale}>Pause</text>
+            </row>
+            <row gap={8 * scale} h-auto items-center>
+                <row width={96 * scale} h-auto><Choice label="Networks..." run={open_files}/></row>
+                <Small text="Cycle"/>
+                <input type="range" min={10} max={1000} step={10} bind={cycle} height={20 * scale} onChange={set_cycle}/>
+                <input type="integer" min={10} max={SLOWEST} bind={cycle} width={58 * scale} height={30 * scale}
+                       size={13 * scale} padding={7 * scale} onChange={set_cycle}/>
+                <Small text="ms"/>
+                <Small text="Limit"/>
+                <input type="integer" min={0} max={3600} step={10} bind={limit} width={50 * scale} height={30 * scale}
+                       size={13 * scale} padding={7 * scale} onChange={set_limit}/>
+                <Small text="s"/>
+            </row>
+            <row gap={8 * scale} h-auto items-center>
+                <row w-full h-auto><text size={13 * scale}>{note != "" ? note : "Generation " + generation + ": each family eats " + average}</text></row>
+                <Small text={"Learn: " + learning + (learning == 1 ? " core" : " cores")}/>
+                <input type="range" min={0} max={evolution.CORES} bind={learning} width={80 * scale} height={20 * scale}/>
+            </row>
+        </column>
+        <Ranking first={0} x={at.panel_x}/>
+        <Ranking first={4} x={at.panel_x + at.panel_w / 2}/>
+        {net_ready && <Labels names={brains[0].inputs} x={at.net_x} width={84}/>}
+        {net_ready && <Labels names={brains[0].outputs} x={at.net_x + at.net_w - 74} width={80}/>}
+        {net_ready && hover != null && <Weights/>}
+        {zoom > 1 && <row absolute left={(at.x + at.board - 142) * scale} top={(at.y + 10) * scale} width={132 * scale} h-auto>
+            <Choice label={"Whole world (x" + zoom.toFixed(1) + ")"} run={whole_world}/>
+        </row>}
+        {editing != null && <Editor/>}
+        {choosing && <Networks/>}
+    </column>;
+}
+
+// ¿Hay alguna familia guardada?
+function brains_saved() { return COLORS.some((color, family) => fs.exists(path_of(HOME, family))); }
+
+view.place(at.x, at.y, at.board);
+restart("networks");
+if (brains_saved()) {
+    open_set(HOME);
+} else if (fs.exists(HOME + "/winner.onnx")) {
+    open_everywhere(HOME + "/winner.onnx");
+}
+karakuri.window(Hud, {title: "Worm arena", width: WIDTH, height: HEIGHT, fit: "expand", background: BACKGROUND,
+                      update, draw});

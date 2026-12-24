@@ -22,7 +22,7 @@ function Hud() { return <column p-4><text size="20">Score {score}</text></column
 karakuri.window(Hud, {title: "Ship", width: 400, height: 300, update, draw});
 ```
 
-Ejemplos: `ejemplos/juegos/` de Kintsugi (`breakout.pz`, un juego completo; `worm.pz`, gusanos con
+Ejemplos: `examples/` de Kintsugi (`breakout.pz`, un juego completo; `worm.pz`, gusanos con
 redes neuronales que aprenden a competir; `swarm.pz`,
 miles de sprites y cuánto tardan).
 

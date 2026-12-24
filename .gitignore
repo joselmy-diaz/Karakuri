@@ -2,3 +2,6 @@ out/
 build/
 *.kbc
 *.kbc.map
+
+# Las redes que guarda examples/worm.pz
+examples/worm/*.onnx

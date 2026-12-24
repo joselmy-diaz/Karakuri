@@ -1,0 +1,244 @@
+// Aprender por evolución: en cada generación todas las redes compiten en
+// partidas de ocho familias, y cada red mueve a toda la suya. Las que mejor lo
+// hacen pasan tal cual y el resto son hijas suyas. Nadie les explica el juego:
+// solo cuenta comer, tener hijos y que la familia aguante. Las partidas se juegan
+// en otros núcleos ("parallel"), así que aprender no frena lo que se ve.
+//
+//   evolution.work(8);           // ten 8 partidas en marcha, cada una en un núcleo, y vuelve
+//   evolution.set_code(1, 4, "max(sum, 0)");   // la misma neurona en todas
+//   evolution.seed([{family: 0, net}]);   // empieza de nuevo desde esas redes
+//   evolution.add(net, 2);       // una más, que compite con las que hay
+//   evolution.vary(net)          // una parecida, con algunos pesos cambiados
+//   evolution.mutate(net)        // y con algunas neuronas que calculan de otra forma
+//   evolution.state.best         // las ocho mejores redes (vacía al principio)
+!# export INPUTS, CORES, state, work, choose, vary, mutate, set_code, fits, seed, add
+!# import "parallel"
+!# import "neural" in neural
+!# import "./game.pz" in arena
+
+var POPULATION = 128; // múltiplo de arena.FAMILIES
+var KEEP = 8;         // las mejores, sin cambios
+var ROUNDS = 2;       // partidas por red, contra rivales distintos
+var LONGEST = 400;    // pasos de una partida de entrenamiento, como mucho
+var GAMES = POPULATION / arena.FAMILIES * ROUNDS;   // las de una generación
+var CORES = parallel.cores();
+var LAYERS = [12, 8, 6, 3];
+// Qué es cada entrada (arena.look) y cada salida (choose).
+var INPUTS = ["block left", "block ahead", "block right", "food ahead", "food right", "food life",
+              "rival ahead", "rival right", "rival life", "family ahead", "family right", "hunger"];
+var OUTPUTS = ["turn left", "go on", "turn right"];
+
+var state = {generation: 1, games: 0, best: [], food: 0, history: []};   // games: las jugadas en total
+
+// Las redes que compiten, {net, points, food}. Una hija tiene net: null y sus
+// padres, a y b, hasta que hace falta (net_of): hacer todas de golpe pararía el
+// juego un momento en cada generación.
+var nets = [];
+for (var i = 0; i < POPULATION; i += 1) { nets.push({net: neural.create(LAYERS, {inputs: INPUTS, outputs: OUTPUTS}), points: 0, food: 0}); }
+
+// Las partidas de una generación. order: las redes barajadas, de ocho en ocho
+// desde first; running: las que se están jugando, [{players, waiter}].
+function new_turn() { return {first: 0, order: [], launched: 0, finished: 0, running: []}; }
+var turn = new_turn();
+
+// Hacia dónde va el gusano `who` según la red: la salida más alta de las
+// tres (girar a la izquierda, seguir, girar a la derecha).
+function choose(net, game, who) {
+    var out = neural.run(net, arena.look(game, who));
+    var way = 1;
+    if (out[0] > out[way]) { way = 0; }
+    if (out[2] > out[way]) { way = 2; }
+    return (game.worms[who].heading + 3 + way) % 4;
+}
+
+function vary(net) { return neural.child(net, net, 0.2); }
+
+// Una parecida con otras neuronas: además de los pesos, de dos a cuatro de las
+// ocultas pasan a otro código de neural.PRESETS. Las de salida no: se comparan
+// entre sí para decidir.
+function mutate(net) {
+    var other = vary(net);
+    var hidden = [];
+    for (var layer = 1; layer < LAYERS.length - 1; layer += 1) {
+        for (var n = 0; n < LAYERS[layer]; n += 1) { hidden.push({layer, n}); }
+    }
+    for (var left = 2 + math.floor(math.random() * 3); left > 0; left -= 1) {
+        var one = hidden[math.floor(math.random() * hidden.length)];
+        hidden = hidden.filter(it => it != one);   // ninguna dos veces
+        var now_is = other.code[one.layer][one.n];
+        var codes = neural.PRESETS.values().filter(code => code != now_is);
+        neural.set_code(other, one.layer, one.n, codes[math.floor(math.random() * codes.length)]);
+    }
+    return other;
+}
+
+// Quién juega con quién: los números de las redes, barajados.
+function shuffle() {
+    var order = [];
+    for (var i = 0; i < POPULATION; i += 1) { order.push(i); }
+    for (var i = POPULATION - 1; i > 0; i -= 1) {
+        var k = math.floor(math.random() * (i + 1));
+        var other = order[k];
+        order[k] = order[i];
+        order[i] = other;
+    }
+    return order;
+}
+
+function child_of(a, b) { return {net: null, a, b, points: 0, food: 0}; }
+
+function net_of(one) {
+    if (one.net == null) {
+        one.net = neural.child(one.a, one.b, 0.1);
+        one.a = null;
+        one.b = null;
+    }
+    return one.net;
+}
+
+// Tres al azar y gana la mejor: las buenas tienen más hijas, pero no todas.
+function parent() {
+    var best = nets[math.floor(math.random() * POPULATION)];
+    for (var i = 0; i < 2; i += 1) {
+        var other = nets[math.floor(math.random() * POPULATION)];
+        if (other.points > best.points) { best = other; }
+    }
+    return best.net;
+}
+
+function next_generation() {
+    nets.sort((a, b) => b.points - a.points);
+    var total = 0;
+    for (one in nets) { total += one.food; }
+    state.food = total / POPULATION / ROUNDS;
+    state.history.push(state.food);
+    state.best = nets.slice(0, arena.FAMILIES).map(one => neural.copy(net_of(one)));
+    var next = [];
+    for (var i = 0; i < KEEP; i += 1) { next.push({net: nets[i].net, points: 0, food: 0}); }
+    while (next.length < POPULATION) {
+        next.push(child_of(parent(), parent()));
+    }
+    nets = next;
+    state.generation += 1;
+}
+
+// Cambia el código de una neurona en todas las redes: así lo que aprendan a
+// partir de ahora cuenta con él. Da qué está mal, o null.
+function set_code(layer, n, code) {
+    var wrong = neural.check(code);
+    if (wrong != null) { return wrong; }
+    for (one in nets) { neural.set_code(net_of(one), layer, n, code); }
+    for (net in state.best) { neural.set_code(net, layer, n, code); }
+    return null;
+}
+
+// ¿Es una red de las medidas de este juego?
+function fits(net) { return to_json(net.sizes) == to_json(LAYERS); }
+
+// La generación empieza otra vez, con todas a cero.
+function start_over() {
+    for (one in nets) {
+        one.points = 0;
+        one.food = 0;
+    }
+    for (one in turn.running) { cancel(one.waiter); }   // eran de las redes de antes
+    turn = new_turn();
+}
+
+// Empieza de nuevo desde unas redes, [{family, net}]: cada una en su familia y,
+// en el resto, hijas suyas.
+function seed(saved) {
+    nets = [];
+    for (var i = 0; i < POPULATION; i += 1) {
+        var own = saved.find(one => one.family == i);
+        var a = saved[math.floor(math.random() * saved.length)].net;
+        var b = saved[math.floor(math.random() * saved.length)].net;
+        nets.push(own != null ? {net: neural.copy(own.net), points: 0, food: 0} : child_of(a, b));
+    }
+    state.best = nets.slice(0, arena.FAMILIES).map(one => neural.copy(net_of(one)));
+    start_over();
+}
+
+// Mete una red en una familia sin quitar a las demás: ocupa el sitio de una
+// de las hijas, que van detrás de las mejores.
+function add(net, family) {
+    nets[POPULATION - 1].net = neural.copy(net);
+    if (state.best.length > 0) { state.best[family] = neural.copy(net); }
+    start_over();
+}
+
+// Lo que hace falta de una red para moverla en otro núcleo: solo datos (las
+// funciones de sus neuronas no viajan; unpack las hace de nuevo con su código).
+function pack(net) { return {weights: net.weights, code: net.code}; }
+
+function unpack(packed) {
+    var net = neural.create(LAYERS);
+    net.weights = packed.weights;
+    for (var layer = 1; layer < LAYERS.length; layer += 1) {
+        for (var n = 0; n < LAYERS[layer]; n += 1) {
+            var code = packed.code[layer][n];
+            if (code != net.code[layer][n]) { neural.set_code(net, layer, n, code); }
+        }
+    }
+    return net;
+}
+
+// Una partida entera, en otro núcleo: qué ha hecho cada familia.
+function play(packed) {
+    var players = packed.map(one => unpack(one));
+    var game = arena.create();
+    var headings = [];
+    for (var i = 0; i < arena.MOST; i += 1) { headings.push(0); }
+    while (game.alive > 0 && game.steps < LONGEST) {
+        for (var i = 0; i < game.worms.length; i += 1) {
+            var one = game.worms[i];
+            if (one.alive) { headings[i] = choose(players[one.family], game, i); }
+        }
+        arena.step(game, headings);
+    }
+    return game.families.map(one => ({
+        food: one.food,
+        points: one.life / 4 + one.children * 10 + (one.alive > 0 ? game.steps : one.steps)
+    }));
+}
+
+// Lanza la siguiente partida de la generación.
+function launch() {
+    if (turn.first == 0) { turn.order = shuffle(); }
+    var players = turn.order.slice(turn.first, turn.first + arena.FAMILIES);
+    turn.running.push({players, waiter: parallel.run(play, [players.map(i => pack(net_of(nets[i])))])});
+    turn.launched += 1;
+    turn.first = (turn.first + arena.FAMILIES) % POPULATION;
+}
+
+// Reparte los puntos de las partidas que han acabado.
+function collect() {
+    var still = [];
+    for (one in turn.running) {
+        if (check(one.waiter) == "pending") {
+            still.push(one);
+            continue;
+        }
+        turn.finished += 1;
+        state.games += 1;
+        var played = result(one.waiter);
+        if (played == null) { continue; }   // falló: esas redes se quedan sin sus puntos
+        for (var i = 0; i < arena.FAMILIES; i += 1) {
+            var net = nets[one.players[i]];
+            net.food += played[i].food;
+            net.points += played[i].points;
+        }
+    }
+    turn.running = still;
+}
+
+// Recoge lo que haya acabado y tiene hasta `cores` partidas en marcha, cada una
+// en un núcleo. No espera: se llama en cada frame, y lanza una cada vez.
+function work(cores) {
+    collect();
+    if (turn.finished == GAMES) {
+        next_generation();
+        turn = new_turn();
+    }
+    if (turn.running.length < cores && turn.launched < GAMES) { launch(); }
+}

@@ -1,0 +1,125 @@
+// Qué parte del tablero se ve: entero, o un sector ampliado. Como el tablero no
+// tiene bordes, se puede mirar desde cualquier sitio y nunca se acaba.
+//
+//   view.place(0, 0, 800);          // dónde está el tablero y cuánto mide
+//   view.zoom_at(300, 200, 1.25);   // amplía; lo que hay en ese punto no se mueve
+//   view.drag(12, 0);               // lo arrastra
+//   view.center(40.5, 12);          // esa casilla, en medio
+//   view.cell_at(300, 200)          // {x, y}: la casilla de un punto
+//   view.spots(40.5, 12, 1)         // dónde se dibuja algo de una casilla de radio: [{x, y}]
+!# export state, place, inside, size, zoom_at, whole, drag, center, cell_at, spots, map_box, on_map, draw_map
+!# import "karakuri"
+!# import "./game.pz" in arena
+
+var MOST = 10;      // veces
+var MAP = 0.2;      // lo que ocupa el mapa, del tablero
+// x, y: la casilla de la esquina, de 0 a arena.SIZE. zoom: 1, el tablero entero.
+var state = {zoom: 1, x: 0, y: 0, left: 0, top: 0, board: 1};
+
+function wrap(n) { return ((n % arena.SIZE) + arena.SIZE) % arena.SIZE; }
+
+function place(left, top, board) {
+    state.left = left;
+    state.top = top;
+    state.board = board;
+}
+
+// Lo que mide una casilla.
+function size() { return state.board / arena.SIZE * state.zoom; }
+
+function inside(x, y) {
+    return x >= state.left && x < state.left + state.board && y >= state.top && y < state.top + state.board;
+}
+
+function cell_at(x, y) {
+    return {x: wrap(state.x + (x - state.left) / size()), y: wrap(state.y + (y - state.top) / size())};
+}
+
+function whole() {
+    state.zoom = 1;
+    state.x = 0;
+    state.y = 0;
+}
+
+function zoom_at(x, y, times) {
+    var fixed = cell_at(x, y);
+    state.zoom = math.clamp(state.zoom * times, 1, MOST);
+    if (state.zoom < 1.05) {
+        whole();
+        return;
+    }
+    state.x = wrap(fixed.x - (x - state.left) / size());
+    state.y = wrap(fixed.y - (y - state.top) / size());
+}
+
+function drag(dx, dy) {
+    if (state.zoom == 1) { return; }
+    state.x = wrap(state.x - dx / size());
+    state.y = wrap(state.y - dy / size());
+}
+
+function center(x, y) {
+    if (state.zoom == 1) { return; }
+    var half = arena.SIZE / state.zoom / 2;
+    state.x = wrap(x - half);
+    state.y = wrap(y - half);
+}
+
+// Desde dónde se ve una coordenada, si se ve: a veces a los dos lados.
+function sides(n, reach) {
+    var shown = arena.SIZE / state.zoom;
+    return [n - arena.SIZE, n, n + arena.SIZE].filter(it => it > -reach && it < shown + reach);
+}
+
+function spots(x, y, reach) {
+    var cell = size();
+    var found = [];
+    var downs = sides(y - state.y, reach);
+    if (downs.length == 0) { return found; }
+    for (across in sides(x - state.x, reach)) {
+        for (down in downs) { found.push({x: state.left + across * cell, y: state.top + down * cell}); }
+    }
+    return found;
+}
+
+// ------------------------------------------------- el mapa, abajo a la izquierda
+
+function map_box() {
+    var side = state.board * MAP;
+    return {x: state.left + 12, y: state.top + state.board - side - 12, side};
+}
+
+// La casilla de un punto del mapa, o null si no está en él. Con anywhere, la
+// más cercana (para seguir arrastrando fuera).
+function on_map(x, y, anywhere) {
+    if (state.zoom == 1) { return null; }
+    var box = map_box();
+    var across = (x - box.x) / box.side;
+    var down = (y - box.y) / box.side;
+    if (!anywhere && (across < 0 || across >= 1 || down < 0 || down >= 1)) { return null; }
+    return {x: math.clamp(across, 0, 1) * arena.SIZE, y: math.clamp(down, 0, 1) * arena.SIZE};
+}
+
+// Lo que se ve de una coordenada, sin salirse del mapa: [[desde, hasta]], dos
+// trozos si cruza el borde.
+function pieces(from) {
+    var to = from + arena.SIZE / state.zoom;
+    return to <= arena.SIZE ? [[from, to]] : [[from, arena.SIZE], [0, to - arena.SIZE]];
+}
+
+// Todos los gusanos y, más claro, el sector que se ve. color_of(one): el de cada uno.
+function draw_map(worms, color_of) {
+    if (state.zoom == 1) { return; }
+    var box = map_box();
+    var cell = box.side / arena.SIZE;
+    karakuri.rect(box.x - 2, box.y - 2, box.side + 4, box.side + 4, "#ffffff", 0.35);
+    karakuri.rect(box.x, box.y, box.side, box.side, "#0b0e18");
+    for (h in pieces(state.x)) {
+        for (v in pieces(state.y)) {
+            karakuri.rect(box.x + h[0] * cell, box.y + v[0] * cell, (h[1] - h[0]) * cell, (v[1] - v[0]) * cell, "#ffffff", 0.25);
+        }
+    }
+    for (one in worms) {
+        if (one.alive) { karakuri.circle(box.x + (one.x + 0.5) * cell, box.y + (one.y + 0.5) * cell, 2.5, color_of(one)); }
+    }
+}
