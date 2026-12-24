@@ -22,7 +22,7 @@ function Hud() { return <column p-4><text size="20">Score {score}</text></column
 karakuri.window(Hud, {title: "Ship", width: 400, height: 300, update, draw});
 ```
 
-Ejemplos: `ejemplos/juegos/` (`breakout.pz`, un juego completo; `worm.pz`, gusanos con
+Ejemplos: `ejemplos/juegos/` de Kintsugi (`breakout.pz`, un juego completo; `worm.pz`, gusanos con
 redes neuronales que aprenden a competir; `swarm.pz`,
 miles de sprites y cuánto tardan).
 
@@ -59,10 +59,10 @@ sirve para suavizar el movimiento si la pantalla va más rápido que `rate`.
 
 ## Cómo funciona
 
-- **No enlaza Trama ni SDL.** Usa `set_layer` (`kit/Trama/include/trama_host.h`)
+- **No enlaza Trama ni SDL.** Usa `set_layer` (`include/trama/trama_host.h` de Kintsugi)
   para poner una capa (`trama_layer.h`) en la ventana que abre
   `trama.window`. Trama pinta la interfaz en una textura transparente, que
-  solo se repinta si cambia (`kit/Trama/src/gl_layer.c`), y la mezcla encima.
+  solo se repinta si cambia (`src/gl_layer.c` de Trama), y la mezcla encima.
 - **Pasos fijos** (`src/timing.c`): como mucho 8 por frame. Si el juego no da
   más de sí, va más lento en vez de atascarse.
 - **Dibujo** (`src/batch.c`): los sprites seguidos de la misma imagen son una
@@ -77,10 +77,17 @@ sirve para suavizar el movimiento si la pantalla va más rápido que `rate`.
 unos 6. El límite es mover los datos en el `.pz` (~0,4 µs por nave y paso;
 ahí el JIT no gana nada), no dibujarlos.
 
+## Compilar
+
+Es un proyecto aparte. El plugin lo compila Kintsugi, que incluye esta carpeta:
+`~/Desktop/KintsugiProjects/Karakuri` o la de `-DKINTSUGI_KARAKURI_DIR=/ruta`.
+Solo (`cmake --preset debug-asan`) compila lo que no necesita la VM y su
+prueba; usa las cabeceras de Kintsugi (`-DKINTSUGI_DIR=/ruta`).
+
 ## Pruebas
 
 - `KarakuriCoreTests` (`tests/core_test.c`): lo que no necesita ventana.
-- `Karakuri` (`tests/karakuri/run.sh`): un juego con teclas grabadas, sin
+- `Karakuri` (`tests/karakuri/run.sh` de Kintsugi): un juego con teclas grabadas, sin
   pantalla y con la GPU (compara los colores de una captura).
 - `KARAKURI_FRAME_TIME=0.016667` hace que cada frame cuente eso: el
   resultado no depende de la máquina. `TRAMA_INPUT` acepta `hold` y
