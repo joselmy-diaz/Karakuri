@@ -1,0 +1,101 @@
+// Aprender de ejemplos, en la gráfica (plugin "learn" de KintsugiPlugins). Las
+// partidas de evolution.pz apuntan qué veía y qué hizo cada gusano justo antes de
+// ganar energía; una copia de la mejor red aprende a hacer lo mismo y compite, como
+// una más, en la generación siguiente: solo se queda si lo hace bien.
+//
+// Va en otro proceso (vm.run): así no frena el juego y, si falta el plugin, solo
+// falta esto.
+//
+//   teacher.set(true);      // empieza a apuntar y a enseñar
+//   teacher.work();         // en cada frame: recoge la lección y lanza otra. No espera
+//   teacher.state.text      // cómo va
+!# export state, set, work
+!# import "vm"
+!# import "neural" in neural
+!# import "./evolution.pz" in evolution
+
+var ENOUGH = 2048;    // momentos para la primera lección
+var EPOCHS = 60;
+var BATCH = 2048;     // grande: así compensa la gráfica
+var RATE = 0.003;
+
+// lessons: las acabadas; device: dónde aprendió la última; loss: su error.
+var state = {on: false, lessons: 0, device: "", loss: 0, text: "Off"};
+var lesson = null;    // {waiter, net}: la que está en marcha
+var taught = 0;       // la generación de la última
+
+// El programa del otro proceso. Los datos van dentro, en JSON.
+function program(net) {
+    return "!# import \"neural\" in neural\n!# import \"learn\"\n"
+        + "var net = from_json(" + to_json(to_json({sizes: net.sizes, weights: net.weights, code: net.code})) + ");\n"
+        + "var seen = from_json(\"[" + evolution.state.moments.join(",") + "]\");\n"
+        // Lo que hizo, alto; lo demás, bajo.
+        + "var targets = seen.map(one => [0, 1, 2].map(way => way == one[12] ? 0.5 : -0.5));\n"
+        + "var r = await learn.train(net, seen.map(one => one.slice(0, 12)), targets, {epochs: " + EPOCHS + ", batch: " + BATCH + ", rate: " + RATE + "});\n"
+        + "console.log(\"LESSON\" + to_json(r != null ? {weights: r.weights, loss: r.loss, device: r.device, error: r.error} : {error: \"these networks cannot learn\"}));\n";
+}
+
+function set(on) {
+    state.on = on;
+    evolution.set_moments(on);
+    if (!on && lesson != null) {
+        cancel(lesson.waiter);
+        lesson = null;
+    }
+    state.text = on ? "Watching how they eat..." : "Off";
+}
+
+// Lo que no tiene arreglo solo: se dice y se apaga.
+function give_up(why) {
+    set(false);
+    state.text = why;
+}
+
+function collect() {
+    if (check(lesson.waiter) == "pending") { return; }
+    var run = result(lesson.waiter);
+    var net = lesson.net;
+    lesson = null;
+    var output = run?.output ?? "";
+    var line = output.split("\n").find(one => one.startsWith("LESSON"));
+    if (line == null) {
+        give_up(output.includes("\"learn\" is not installed") ? "It needs the plugin learn (KintsugiPlugins)" : "The lesson failed");
+        return;
+    }
+    var r = from_json(line.slice(6));
+    if (r.error != null) {
+        give_up("The lesson failed: " + r.error);
+        return;
+    }
+    net.weights = r.weights;
+    evolution.enroll(net);
+    state.lessons += 1;
+    state.device = r.device;
+    state.loss = r.loss;
+}
+
+// En qué quedó el puesto de la última alumna.
+function describe() {
+    var place = evolution.state.place;
+    var where = state.device.startsWith("gpu") ? "graphics card" : "CPU";
+    return "Lesson " + state.lessons + " (" + where + ")" + (place > 0 ? ": the last pupil came " + place + " of " + evolution.POPULATION : "");
+}
+
+function work() {
+    if (!state.on) { return; }
+    if (lesson != null) { collect(); }
+    if (!state.on) { return; }
+    if (state.lessons > 0) {
+        var text = describe();
+        if (text != state.text) { state.text = text; }
+    }
+    // Una por generación.
+    if (lesson != null || taught == evolution.state.generation || evolution.state.moments.length * evolution.MOMENTS < ENOUGH) { return; }
+    // Con "step" o un código propio no se sabe hacia dónde mejorar.
+    var able = neural.PRESETS.keys().filter(name => name != "step").map(name => neural.PRESETS[name]);
+    var net = evolution.state.best.find(one => one.code.every((layer, i) => i == 0 || layer.every(code => able.includes(code))));
+    taught = evolution.state.generation;
+    if (net == null) { return; }
+    net = neural.copy(net);
+    lesson = {net, waiter: vm.run(program(net), {timeout: 60})};
+}

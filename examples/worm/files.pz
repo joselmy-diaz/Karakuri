@@ -4,9 +4,9 @@
 //   files.show("./worm", "net-1.onnx");       // empieza ahí, con ese nombre
 //   <files.Files scale={1} onPick={path => ...}/>
 //   files.path()                              // el elegido o escrito
-!# export state, show, refresh, suggest, path, folder, folder_exists, Files
+!# export state, show, refresh, suggest, path, folder, Files
 !# import "trama"
-!# import "fs"
+!# connect "../worm_networks.pz" in networks
 
 var ENDING = ".onnx";
 // folder y name: lo escrito. listed: la carpeta de la lista. picked: el nombre
@@ -23,15 +23,13 @@ function clean(text) {
 // La carpeta escrita, aunque aún no se haya pulsado Intro.
 function folder() { return clean(state.folder); }
 
-function folder_exists() { return fs.is_dir(folder()); }
-
 // Vuelve a leer la carpeta: subcarpetas y redes.
 function refresh() {
     state.folder = folder();
     state.listed = state.folder;
-    state.missing = !folder_exists();
-    var all = state.missing ? [] : fs.list(state.folder) ?? [];
-    state.entries = [...all.filter(one => one.dir), ...all.filter(one => !one.dir && one.name.endsWith(ENDING))];
+    var found = networks.look(state.folder);
+    state.missing = found == null;
+    state.entries = found ?? [];
 }
 
 function show(folder, name) {

@@ -1,0 +1,27 @@
+// La maestra de worm con partidas de verdad: una lección, o por qué no puede.
+// Con cuatro partidas hay bastante para comprobarla: sus momentos se repiten hasta
+// los que pide una lección (jugar las 32 que hacen falta es lo que más tarda con TSan).
+!# import "EXAMPLES/worm/evolution.pz" in evolution
+!# import "EXAMPLES/worm/teacher.pz" in teacher
+!# import "neural" in neural
+evolution.seed([{family: 0, net: neural.create([12, 6, 4, 3])}]);
+teacher.set(true);
+for i in 9000 {
+    if (teacher.state.lessons > 0 || !teacher.state.on) { break; }
+    var moments = evolution.state.moments;
+    if (moments.length < 4) {
+        evolution.work(4);
+    } else {
+        while (moments.length < 32) { moments.push(moments[moments.length - 4]); }
+    }
+    await wait(0.01);
+    teacher.work();
+}
+if (teacher.state.on && teacher.state.lessons == 0) {
+    console.log("no lesson after", evolution.state.games, "games:", teacher.state.text);
+} else if (teacher.state.on) {
+    console.log("on", teacher.state.loss > 0, "lessons", teacher.state.lessons, teacher.state.device);
+} else {
+    console.log(teacher.state.text);
+    console.log("off", !evolution.state.rules.moments);
+}

@@ -23,7 +23,7 @@ karakuri.window(Hud, {title: "Ship", width: 400, height: 300, update, draw});
 ```
 
 Ejemplos: `examples/` (`breakout.pz`, un juego completo; `worm.pz`, gusanos con
-redes neuronales que aprenden a competir; `swarm.pz`,
+redes neuronales que aprenden a competir; `particles.pz`, nubes de partículas que chocan; `swarm.pz`,
 miles de sprites y cuánto tardan).
 
 ## Funciones
@@ -59,8 +59,8 @@ sirve para suavizar el movimiento si la pantalla va más rápido que `rate`.
 
 ## Cómo funciona
 
-- **No enlaza Trama ni SDL.** Usa `set_layer` (`trama_host.h`, que da el SDK de Kintsugi)
-  para poner una capa (`trama_layer.h`) en la ventana que abre
+- **No enlaza Trama ni SDL.** Usa `trama_set_layer` (`include/trama_layer.h` de Trama; otra
+  carpeta, con `-DKARAKURI_TRAMA_INCLUDE`) para poner una capa en la ventana que abre
   `trama.window`. Trama pinta la interfaz en una textura transparente, que
   solo se repinta si cambia (`src/gl_layer.c` de Trama), y la mezcla encima.
 - **Pasos fijos** (`src/timing.c`): como mucho 8 por frame. Si el juego no da
@@ -102,5 +102,7 @@ abrir un juego hace falta también el plugin de Trama.
 ## Límites
 
 Hace falta OpenGL 3.3 y un escritorio: no hay respaldo con la CPU, ni sirve
-con KMS/DRM, en el demonio o con TramaWeb. Queda por hacer: sonido, mandos,
+con KMS/DRM o en el demonio. En el navegador, los juegos corren con
+otra versión del plugin, en JavaScript y WebGL 2 (`karakuri/` de KintsugiWed), que
+tiene que seguir a esta. Queda por hacer: sonido, mandos,
 colisiones y mapas (como módulos `.pz` de `lib/` cuando se pueda).

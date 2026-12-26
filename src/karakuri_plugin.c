@@ -13,13 +13,10 @@
 // pinta debajo y la vista (el marcador, los menús) encima. `update` va a
 // pasos fijos (`rate` por segundo) y `draw`, una vez por frame.
 
-#define _GNU_SOURCE   // dladdr
 #include "karakuri.h"
 
 #include "kintsugi_sdk.h"
-#include "trama_host.h"
 
-#include <dlfcn.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -206,11 +203,10 @@ static const TramaLayer LAYER = {
 
 // ---------------------------------------------------------------- la ventana
 
-// La Trama que usa el programa: sus funciones y su tabla de llamadas. Está
-// en el mismo archivo que trama.window, sea cual sea su nombre.
+// La Trama que usa el programa: sus funciones y cómo se le pone una capa.
 typedef struct {
     Fun window, element;
-    const TramaHostApi *api;
+    TramaSetLayer set_layer;
 } Trama;
 
 static Fun module_function(KValue module, const char *name) {
@@ -219,18 +215,12 @@ static Fun module_function(KValue module, const char *name) {
 }
 
 static bool find_trama(struct VM *vm, Trama *trama) {
-    plugin_autoload_module("trama");
+    trama->set_layer = (TramaSetLayer)plugin_autoload_symbol("trama", TRAMA_SET_LAYER_SYMBOL);
     KValue module = kvm_root_get(vm, "trama");
     trama->window = module_function(module, "window");
     trama->element = module_function(module, "element");
     dc_release(module);
-    Dl_info where;
-    if (!trama->window || !trama->element || !dladdr((void *)trama->window, &where)) return false;
-    void *library = dlopen(where.dli_fname, RTLD_NOW | RTLD_NOLOAD);
-    TramaHostEntry entry = library ? (TramaHostEntry)dlsym(library, TRAMA_HOST_ENTRY) : NULL;
-    trama->api = entry ? entry() : NULL;
-    if (library) dlclose(library);   // solo la cuenta de más: la VM la tiene abierta
-    return trama->api && trama->api->api_version == TRAMA_HOST_API_VERSION && TRAMA_HOST_HAS(trama->api, set_layer);
+    return trama->window && trama->element && trama->set_layer;
 }
 
 // Sin vista, una vacía.
@@ -319,9 +309,9 @@ KFN_FUN(karakuri_window) {
     KValue window_args = dc_array_new(2);
     dc_array_push(window_args, kv_is_null(view) ? own_view : view);
     if (dc_is_dict(options)) dc_array_push(window_args, options);
-    trama.api->set_layer(&LAYER);
+    trama.set_layer(&LAYER);
     KValue result = trama.window(ctx, window_args, KV_NULL);
-    trama.api->set_layer(NULL);
+    trama.set_layer(NULL);
     dc_release(window_args);
     dc_release(own_view);
     game.open = false;

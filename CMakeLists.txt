@@ -1,7 +1,7 @@
 # Karakuri: juegos 2D (README.md). Se compila con el SDK de Kintsugi, sin su
 # código: -DKintsugi_DIR=carpeta de compilación de Kintsugi, o el instalado. El
-# plugin se abre al primer uso de `karakuri` en un script; con Trama solo
-# comparte dos cabeceras (trama_host.h y trama_layer.h, que da el SDK).
+# plugin se abre al primer uso de `karakuri` en un script; de Trama solo usa
+# una cabecera, el contrato de sus capas (trama_layer.h).
 cmake_minimum_required(VERSION 3.14)
 project(Karakuri C)
 enable_testing()
@@ -13,15 +13,20 @@ if(NOT "${Kintsugi_SANITIZER}" STREQUAL "${KINTSUGI_SANITIZER}")
     message(FATAL_ERROR "El Kintsugi de ${Kintsugi_DIR} lleva el sanitizer '${Kintsugi_SANITIZER}' y Karakuri '${KINTSUGI_SANITIZER}'")
 endif()
 
+set(KARAKURI_TRAMA_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../Trama/include" CACHE PATH "Carpeta con trama_layer.h, de Trama")
+if(NOT EXISTS "${KARAKURI_TRAMA_INCLUDE}/trama_layer.h")
+    message(FATAL_ERROR "Falta trama_layer.h: -DKARAKURI_TRAMA_INCLUDE=carpeta include/ de Trama (${KARAKURI_TRAMA_INCLUDE})")
+endif()
+
 add_library(karakuri_core STATIC src/batch.c src/images.c src/input.c src/timing.c)
 set_target_properties(karakuri_core PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
-target_include_directories(karakuri_core PUBLIC src PRIVATE SYSTEM libs/stb)
+target_include_directories(karakuri_core PUBLIC src ${KARAKURI_TRAMA_INCLUDE} PRIVATE SYSTEM libs/stb)
 target_compile_options(karakuri_core PRIVATE -Wall -Wextra)
 target_link_libraries(karakuri_core PUBLIC Kintsugi::plugin m)
 
 add_library(karakuri SHARED src/karakuri_plugin.c)
 target_compile_options(karakuri PRIVATE -Wall -Wextra)
-target_link_libraries(karakuri PRIVATE karakuri_core ${CMAKE_DL_LIBS})
+target_link_libraries(karakuri PRIVATE karakuri_core)
 set_target_properties(karakuri PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins")
 # El compilador de Kintsugi aprende de este archivo que existe `karakuri`.
 configure_file(karakuri.plugin ${CMAKE_BINARY_DIR}/plugins/karakuri.plugin COPYONLY)

@@ -1,20 +1,21 @@
 // Las reglas de la arena, sin dibujar nada: las usan quien juega y las redes.
 // Ocho familias de gusanos compiten por la comida. Moverse gasta energía,
-// cada vez más hasta un tope; quien se queda sin ella muere de hambre, y quien la llena
-// tiene cuatro hijos: dos iguales a él y dos distintos. Cada bolita tiene su vida: la que da a quien la come. Nadie crece, pero cada
+// cada vez más hasta un tope (menos con un pariente cerca y más con un rival); quien se queda sin ella muere de hambre, y quien la llena
+// tiene cuatro hijos; si hay una familia sin nadie, uno de ellos es para ella. Cada bolita tiene su vida: la que da a quien la come. Nadie crece, pero cada
 // hijo le alarga la barra de vida. Gana la última familia que quede, y puede
 // seguir viva para siempre si come lo bastante.
 // El tablero no tiene bordes: quien sale por un lado entra por el contrario.
 // Los rumbos van en el sentido del reloj: 0 arriba, 1 derecha, 2 abajo, 3 izquierda.
-!# export SIZE, FAMILIES, MOST, FULL, HUNGRY, RESPITE, RICHEST, create, step, look, across
+!# export SIZE, FAMILIES, MOST, FOOD, MOST_FOOD, NEARBY, TOGETHER, AGAINST, FULL, HUNGRY, RESPITE, RICHEST, create, set_food, set_company, step, look, across
 
-var SIZE = 80;       // casillas por lado
+var SIZE = 120;      // casillas por lado
 var FAMILIES = 8;
 var MOST = 64;       // gusanos vivos a la vez, entre todas
 var LENGTH = 5;      // los primeros
 var CHILD = 3;       // sus hijos
 var CHILDREN = 4;    // los que se tienen al llenar la energía
-var FOOD = 64;       // bolitas a la vez
+var FOOD = 100;      // bolitas a la vez, si no se piden otras (set_food)
+var MOST_FOOD = 150; // y las más que se pueden pedir
 var FULL = 200;      // energía máxima al nacer
 var PRIZE = 20;      // lo que crece la de quien tiene un hijo, por cada uno,
 var LARGEST = 400;   // hasta esta
@@ -28,6 +29,9 @@ var RICHEST = 100;   // y las demás, así
 var BITE = 25;       // lo que se roba al morder a uno de otra familia
 var RESPITE = 15;    // pasos en los que no se puede volver a morder al mismo
 var HARDEST = 2;     // lo más que cuesta un paso, por mucho que dure la partida
+var NEARBY = 6;      // a estas casillas o menos, un gusano está cerca (si no se pide otra cosa: set_company)
+var TOGETHER = 0.5;  // con un pariente cerca, cada paso le cuesta esta parte
+var AGAINST = 1.5;   // y con un rival cerca, tantas veces más
 var BUMP = 5;        // lo que cuesta chocar
 var TRIES = 8;       // sitios entre los que se elige el de cada bolita
 var DROP = 2;        // bolitas que deja quien muere
@@ -55,9 +59,9 @@ function new_life(game, i) {
         var life = game.food_life[k];
         if (life == POOR) { poor += 1; } else if (life == RICH) { rich += 1; } else if (life == RICHEST) { richest += 1; }
     }
-    var no_poor = FOOD * 0.5 - poor;
-    var no_rich = FOOD * 0.3 - rich;
-    var no_richest = FOOD * 0.2 - richest;
+    var no_poor = game.most_food * 0.5 - poor;
+    var no_rich = game.most_food * 0.3 - rich;
+    var no_richest = game.most_food * 0.2 - richest;
     if (no_richest >= no_rich && no_richest >= no_poor) { return RICHEST; }
     return no_rich >= no_poor ? RICH : POOR;
 }
@@ -99,32 +103,55 @@ function place_food(game, i) {
     game.food_y[i] = math.floor(best / SIZE);
 }
 
+// Quita la bolita i de la lista: la última ocupa su lugar.
+function drop_food(game, i) {
+    game.meal[game.food_y[i] * SIZE + game.food_x[i]] = 0;
+    var last = game.food_x.length - 1;
+    game.food_x[i] = game.food_x[last];
+    game.food_y[i] = game.food_y[last];
+    game.food_life[i] = game.food_life[last];
+    game.food_x.pop();
+    game.food_y.pop();
+    game.food_life.pop();
+}
+
+// Cuántas bolitas hay a la vez, desde ya: pone las que faltan o quita las que sobran.
+function set_food(game, count) {
+    game.most_food = count;
+    while (game.food_x.length > count) { drop_food(game, game.food_x.length - 1); }
+    while (game.food_x.length < count) {
+        game.food_x.push(0);
+        game.food_y.push(0);
+        game.food_life.push(0);
+        place_food(game, game.food_x.length - 1);
+    }
+}
+
+// A cuántas casillas se está cerca y por cuánto se multiplica entonces lo que
+// cuesta cada paso: con un pariente (together) y con un rival (against). Desde ya.
+function set_company(game, nearby, together, against) {
+    game.nearby = nearby;
+    game.together = together;
+    game.against = against;
+}
+
 function eat(game, at) {
     game.meal[at] = 0;
     var x = at % SIZE;
     var y = math.floor(at / SIZE);
     for (var i = 0; i < game.food_x.length; i += 1) {
         if (game.food_x[i] != x || game.food_y[i] != y) { continue; }
-        if (game.food_x.length <= FOOD) {
-            place_food(game, i);
-        } else {   // sobraba (la dejó un muerto): no sale otra
-            game.food_x[i] = game.food_x[game.food_x.length - 1];
-            game.food_y[i] = game.food_y[game.food_y.length - 1];
-            game.food_life[i] = game.food_life[game.food_life.length - 1];
-            game.food_life.pop();
-            game.food_x.pop();
-            game.food_y.pop();
-        }
+        // Si sobraba (la dejó un muerto), no sale otra.
+        if (game.food_x.length <= game.most_food) { place_food(game, i); } else { drop_food(game, i); }
         return;
     }
 }
 
-// net: la red que lo mueve (false: la de su familia). hue: su color, de 0 a 1
-// (-1: el de su familia). Aquí solo se heredan.
-function new_worm(family, body, heading, energy, steps, net, hue) {
+// net: la red que lo mueve (false: la de su familia). Aquí solo se hereda.
+function new_worm(family, body, heading, energy, steps, net) {
     var head = body[body.length - 1];
     return {family, body, x: head % SIZE, y: math.floor(head / SIZE), heading, energy, full: FULL, safe: 0, born: steps,
-            net, hue, alive: true, moved: false};
+            net, alive: true, moved: false};
 }
 
 // Apunta aparte dónde está el cuerpo del gusano `who` (lo que se le puede morder)
@@ -143,9 +170,11 @@ function note_place(game, who) {
 // leyendo la misma.
 // body: casillas de la cola a la cabeza. La primera ya no ocupa sitio: es de
 // donde viene la cola (para dibujar el movimiento).
-// nets: la red de cada familia. vary(child, n): hace distinto a un hijo recién
-// nacido, el n de su camada; sin ella, todos salen iguales.
-function create({nets = [], vary = false}) {
+// nets: la red de cada familia. food: cuántas bolitas hay a la vez (null: FOOD).
+// nearby, together, against: los de set_company (null: NEARBY, TOGETHER y AGAINST).
+// revive(child): prepara al hijo con el que vuelve una familia que no tenía a
+// nadie; sin ella, las familias no vuelven.
+function create({nets = [], food = null, nearby = null, together = null, against = null, revive = false}) {
     var taken = [];
     var meal = [];
     for (var i = 0; i < SIZE * SIZE; i += 1) {
@@ -164,10 +193,11 @@ function create({nets = [], vary = false}) {
             body.push(y * SIZE + x);
             if (k > 0) { taken[y * SIZE + x] = n + 1; }
         }
-        worms.push(new_worm(n, body, heading, START, -100, nets[n] ?? false, -1));
+        worms.push(new_worm(n, body, heading, START, -100, nets[n] ?? false));
         families.push({alive: 1, food: 0, life: 0, bites: 0, children: 0, steps: 0});
     }
-    var game = {vary, taken, meal, worms, families, food_x: [], food_y: [], food_life: [],
+    var game = {revive, most_food: food ?? FOOD, nearby: nearby ?? NEARBY, together: together ?? TOGETHER, against: against ?? AGAINST,
+                taken, meal, worms, families, food_x: [], food_y: [], food_life: [],
                 far: FAR.slice(0), family_of: [], middle_x: [], middle_y: [], steps: 0, alive: FAMILIES, left: FAMILIES};
     for (var n = 0; n < FAMILIES; n += 1) {
         game.family_of.push(-1);
@@ -175,12 +205,7 @@ function create({nets = [], vary = false}) {
         game.middle_y.push(0);
         note_place(game, n);
     }
-    for (var i = 0; i < FOOD; i += 1) {
-        game.food_x.push(0);
-        game.food_y.push(0);
-        game.food_life.push(0);
-        place_food(game, i);
-    }
+    set_food(game, game.most_food);
     return game;
 }
 
@@ -207,9 +232,19 @@ function die(game, who) {
     }
 }
 
-// El hijo n de una camada, cerca de `one`, donde quepa: uno igual, uno distinto,
-// uno igual... Devuelve si ha nacido.
-function give_birth(game, one, n) {
+// La familia que lleva más tiempo sin nadie (-1: todas tienen a alguien).
+function empty_family(game) {
+    var oldest = -1;
+    for (var n = 0; n < FAMILIES; n += 1) {
+        var family = game.families[n];
+        if (family.alive == 0 && (oldest < 0 || family.steps < game.families[oldest].steps)) { oldest = n; }
+    }
+    return oldest;
+}
+
+// Un hijo de `one`, de la familia `into`, cerca de él, donde quepa. Devuelve si
+// ha nacido.
+function give_birth(game, one, into) {
     for (var attempt = 0; attempt < 12; attempt += 1) {
         var heading = math.floor(math.random() * 4);
         var x = (one.x + math.floor(math.random() * 9) - 4 + SIZE) % SIZE;
@@ -224,9 +259,12 @@ function give_birth(game, one, n) {
         if (!free) { continue; }
         var who = 0;
         while (who < game.worms.length && game.worms[who].alive) { who += 1; }
-        var child = new_worm(one.family, body, heading, BORN, game.steps, one.net, one.hue);
-        var vary = game.vary;
-        if (vary && n % 2 == 1) { vary(child, n); }
+        var child = new_worm(into, body, heading, BORN, game.steps, one.net);
+        if (into != one.family) {   // esa familia vuelve
+            var revive = game.revive;
+            revive(child);
+            game.left += 1;
+        }
         if (who == game.worms.length) {
             game.worms.push(child);
             game.family_of.push(-1);
@@ -238,7 +276,7 @@ function give_birth(game, one, n) {
         note_place(game, who);
         for (var k = 1; k <= CHILD; k += 1) { game.taken[body[k]] = who + 1; }
         game.alive += 1;
-        game.families[one.family].alive += 1;
+        game.families[into].alive += 1;
         game.families[one.family].children += 1;
         return true;
     }
@@ -283,6 +321,31 @@ function move(game, who, heading) {
     }
 }
 
+// Por cuánto se multiplica lo que le cuesta un paso, según a quién tiene cerca
+// (desde su cabeza al cuerpo del otro): con un pariente, menos; con un rival, más;
+// con los dos, las dos cosas.
+function company(game, who) {
+    var one = game.worms[who];
+    var own = one.family;
+    var families = game.family_of;
+    var far = game.far;
+    var xs = game.middle_x;
+    var ys = game.middle_y;
+    var nearby = game.nearby;
+    var from_x = one.x - SIZE;
+    var from_y = one.y - SIZE;
+    var kin = false;
+    var rival = false;
+    for (var i = 0; i < families.length; i += 1) {
+        var family = families[i];
+        if (family < 0 || i == who || (family == own ? kin : rival)) { continue; }
+        if (far[xs[i] - from_x] + far[ys[i] - from_y] > nearby) { continue; }
+        if (family == own) { kin = true; } else { rival = true; }
+        if (kin && rival) { break; }
+    }
+    return (kin ? game.together : 1) * (rival ? game.against : 1);
+}
+
 // Un turno: headings[n] es hacia dónde va el gusano n. Cada vez empieza uno
 // distinto, para que ninguno tenga ventaja.
 function step(game, headings) {
@@ -296,8 +359,10 @@ function step(game, headings) {
         var one = game.worms[i];
         if (!one.alive || one.energy < one.full) { continue; }
         var born = 0;
+        // El primero de la camada, para una familia sin nadie, si la hay.
+        var empty = game.revive ? empty_family(game) : -1;
         for (var n = 0; n < CHILDREN && game.alive < MOST; n += 1) {
-            if (give_birth(game, one, n)) { born += 1; }
+            if (give_birth(game, one, n == 0 && empty >= 0 ? empty : one.family)) { born += 1; }
         }
         if (born > 0) {   // el premio: una barra más larga
             one.full = math.min(one.full + born * PRIZE, LARGEST);
@@ -308,7 +373,7 @@ function step(game, headings) {
     for (var i = 0; i < game.worms.length; i += 1) {
         var one = game.worms[i];
         if (!one.alive) { continue; }
-        one.energy -= cost;
+        one.energy -= cost * company(game, i);
         if (one.energy <= 0) { die(game, i); }
     }
 }

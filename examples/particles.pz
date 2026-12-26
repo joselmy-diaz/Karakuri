@@ -1,0 +1,399 @@
+// Nubes de partículas que giran sobre un eje, flotan y chocan.
+//   kintsugictl examples/particles.pz
+// En el navegador, desde KintsugiWed:
+//   kintsugi-web ../Karakuri/examples --open      (http://127.0.0.1:8090/particles)
+// Cada nube es una esfera y un anillo que giran sobre un eje inclinado. Se
+// arrastran con el ratón o el dedo, y las flechas mueven la primera. Al chocar se
+// empujan, las partículas que entran en la otra se aplastan contra su superficie y
+// saltan chispas. Space o el botón ponen otra nube; Backspace la quita; P, la pausa.
+// Dibuja las partículas que el equipo puede mover con fluidez: en el escritorio,
+// todas; en el navegador, donde la VM es más lenta, menos.
+// Es la versión en una sola ventana de particles.pz de Trama, donde cada nube
+// es una ventana del escritorio.
+!# import "karakuri"
+!# import "trama"
+
+var SHELL = 1400;     // partículas de la esfera
+var RING = 700;       // partículas del anillo
+var SPARKS = 70;      // chispas en cada choque
+var STARS = 260;
+var MOST = 5;         // nubes a la vez
+var BODY = 1.05;      // radio de choque de la esfera (en radios)
+var TRAIL = 0.36;     // la estela va este ángulo por detrás (por unidad de velocidad)
+var TAU = math.pi() * 2;
+
+// Un punto redondo de cada color. Mide 8 píxeles: la escala es radio / 4.
+function dot(color) {
+    return karakuri.pixels(["..wwww..", ".wwwwww.", "wwwwwwww", "wwwwwwww", "wwwwwwww", "wwwwwwww", ".wwwwww.", "..wwww.."], {w: color});
+}
+var HOT = dot("#ffecc8");
+var SPARK = dot("#ffaa5a");
+var STAR = dot("#d7e1ff");
+
+// Colores de cada nube: polos, ecuador y anillo.
+var COLORS = [
+    ["#6eaaff", "#9678ff", "#78ebff"],
+    ["#ff78be", "#ffaa6e", "#ffd78c"],
+    ["#64ebbe", "#50a0ff", "#beffaa"],
+    ["#ffc85a", "#ff6e5a", "#fff0aa"],
+    ["#b98cff", "#6ed2ff", "#f0b4ff"]
+];
+var DOTS = COLORS.map(colors => colors.map(c => dot(c)));
+
+function gauss() { return math.random() + math.random() + math.random() - 1.5; }
+
+// La forma, igual para todas las nubes, en tres grupos (uno por color): así
+// cada grupo se dibuja de una vez con karakuri.sprites. De cada partícula: su
+// posición en el plano que gira (distancia al eje por el coseno y por el seno
+// de su ángulo), la altura, la banda y el tamaño.
+function group() { return {c: [], s: [], h: [], band: [], size: []}; }
+var groups = [group(), group(), group()];
+function add(g, r, a, h, band, size) {
+    g.c.push(r * math.cos(a));
+    g.s.push(r * math.sin(a));
+    g.h.push(h);
+    g.band.push(band);
+    g.size.push(size);
+}
+var golden = math.pi() * (3 - math.sqrt(5));
+for n in SHELL {
+    var i = n * 611 % SHELL;   // salteadas: con menos, la esfera sigue entera
+    var y = 1 - 2 * (i + 0.5) / SHELL;
+    var jitter = 1 + gauss() * 0.04;
+    add(groups[math.abs(y) > 0.55 ? 0 : 1], math.sqrt(1 - y * y) * jitter, i * golden, y * jitter,
+        math.min(15, math.floor((y + 1) * 8)), 0.8 + math.random() * 0.9);
+}
+for i in RING {
+    var r = 1.35 + math.random() * math.random() * 0.55;
+    add(groups[2], r, math.random() * TAU, gauss() * 0.025, 16 + math.min(15, math.floor((r - 1.35) / 0.55 * 16)),
+        0.6 + math.random() * 0.9);
+}
+
+// Velocidad de cada banda (radianes por segundo): el ecuador de la esfera gira
+// más rápido que los polos y el anillo de dentro más que el de fuera.
+var speed = [];
+for k in 16 {
+    var lat = (k + 0.5) / 8 - 1;
+    speed.push(0.35 + 0.45 * math.sqrt(1 - lat * lat));
+}
+for k in 16 {
+    var r = 1.35 + (k + 0.5) / 16 * 0.55;
+    speed.push(1.3 / (r * math.sqrt(r)));
+}
+
+// ---------------------------------------------------------------- el juego
+
+var clouds = [];
+var next_id = 0;
+var held = null;      // la que se arrastra
+var time = 0;
+var paused = false;
+var contacts = [];
+
+// Lo que ve la interfaz.
+var count = 0;
+var colliding = false;
+var fps = 0;
+var particles = 0;
+var since = 0;
+var frames = 0;
+var detail = 0.5;     // qué parte de las partículas se dibuja
+
+function add_cloud() {
+    if (clouds.length >= MOST) return;
+    var view = karakuri.view();
+    var a = next_id * 2.4 + 2.6;   // alrededor del centro
+    var tilt = 0.35 + (next_id % 3) * 0.2;
+    var roll = -0.45 + (next_id % 4) * 0.3;
+    clouds.push({x: view.width / 2 + math.cos(a) * 280, y: view.height / 2 + math.sin(a) * 160, vx: 0, vy: 0, r: 105,
+                 spin: next_id * 1.7, colors: next_id % COLORS.length,
+                 ct: math.cos(tilt), st: math.sin(tilt), cr: math.cos(roll), sr: math.sin(roll)});
+    next_id += 1;
+    count = clouds.length;
+}
+function remove_cloud() {
+    if (clouds.length <= 1) return;
+    held = null;
+    clouds.pop();
+    count = clouds.length;
+}
+function toggle_pause() { paused = !paused; }
+
+function grab(mouse) {
+    if (!mouse.down) { held = null; return; }
+    if (!mouse.pressed) return;
+    var best = null;
+    for (c in clouds) {
+        var d = math.hypot(c.x - mouse.x, c.y - mouse.y);
+        if (d < c.r * 1.9 && (best == null || d < best)) { best = d; held = c; }
+    }
+}
+
+function move(c, dt, view, mouse) {
+    // Flotan hacia el centro: tarde o temprano se encuentran.
+    var ax = (view.width / 2 - c.x) * 0.9;
+    var ay = (view.height / 2 - c.y) * 0.9;
+    if (c == held) {
+        ax = (mouse.x - c.x) * 90 - c.vx * 14;
+        ay = (mouse.y - c.y) * 90 - c.vy * 14;
+    }
+    c.vx += ax * dt;
+    c.vy += ay * dt;
+    c.x = c.x + c.vx * dt;
+    c.y = c.y + c.vy * dt;
+    // No se salen de la ventana.
+    if ((c.x < c.r && c.vx < 0) || (c.x > view.width - c.r && c.vx > 0)) c.vx = c.vx * -0.7;
+    if ((c.y < c.r && c.vy < 0) || (c.y > view.height - c.r && c.vy > 0)) c.vy = c.vy * -0.7;
+}
+
+// Dos nubes que se tocan se empujan, más cuanto más se meten una en la otra.
+function collide(dt) {
+    contacts = [];
+    for (var i = 0; i < clouds.length; i += 1) {
+        for (var j = i + 1; j < clouds.length; j += 1) {
+            var a = clouds[i];
+            var b = clouds[j];
+            var dx = b.x - a.x;
+            var dy = b.y - a.y;
+            var dist = math.max(math.hypot(dx, dy), 0.001);
+            var reach = (a.r + b.r) * BODY;
+            if (dist >= reach) continue;
+            var nx = dx / dist;
+            var ny = dy / dist;
+            var push = (reach - dist) * 32 * dt;
+            a.vx -= nx * push;
+            a.vy -= ny * push;
+            b.vx += nx * push;
+            b.vy += ny * push;
+            contacts.push({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, nx: nx, ny: ny, r: a.r, power: (reach - dist) / reach});
+        }
+    }
+}
+
+function update(dt) {
+    var mouse = karakuri.mouse();
+    if (karakuri.pressed("Space")) add_cloud();
+    if (karakuri.pressed("Backspace")) remove_cloud();
+    if (karakuri.pressed("P")) toggle_pause();
+    grab(mouse);
+    since += dt;
+    if (since > 0.5) {
+        fps = math.round(frames / since);
+        since = 0;
+        frames = 0;
+        particles = math.floor((SHELL + RING) * detail) * count;
+        if (fps < 50) detail = math.max(0.12, detail * math.max(0.6, fps / 60));
+        else if (fps >= 57) detail = math.min(1, detail * 1.12);
+    }
+    if (paused) return;
+    time += dt;
+    var first = clouds[0];
+    if (karakuri.down("Left")) first.vx -= 900 * dt;
+    if (karakuri.down("Right")) first.vx += 900 * dt;
+    if (karakuri.down("Up")) first.vy -= 900 * dt;
+    if (karakuri.down("Down")) first.vy += 900 * dt;
+    var view = karakuri.view();
+    for (c in clouds) { move(c, dt, view, mouse); }
+    collide(dt);
+    colliding = contacts.length > 0;
+}
+
+// ---------------------------------------------------------------- dibujar
+
+// Las estrellas, repartidas de 0 a 1 en cuatro grupos que titilan a destiempo.
+var stars = [];
+for k in 4 { stars.push({x: [], y: [], size: []}); }
+for i in STARS {
+    stars[i % 4].x.push(math.random());
+    stars[i % 4].y.push(math.random());
+    stars[i % 4].size.push((0.4 + math.random() * math.random() * 1.3) / 4);
+}
+function draw_stars(view) {
+    for k in 4 {
+        var g = stars[k];
+        karakuri.sprites(STAR, g.x.map(x => x * view.width), g.y.map(y => y * view.height), 0, g.size,
+                         0.3 + 0.25 * math.sin(time * (0.7 + k * 0.4) + k * 1.9));
+    }
+}
+
+// Las listas de cada dibujo se aprovechan de un frame al siguiente.
+var xs = [];
+var ys = [];
+var sizes = [];
+var alphas = [];
+var trail_xs = [];
+var trail_ys = [];
+var trail_alphas = [];
+for g in 3 {
+    xs.push([]);
+    ys.push([]);
+    sizes.push([]);
+    alphas.push([]);
+    trail_xs.push([]);
+    trail_ys.push([]);
+    trail_alphas.push([]);
+}
+
+// Un grupo de partículas de una nube. Es lo que más cuesta de cada frame: lo que
+// no cambia en el bucle llega calculado y todo lo que se lee está en locales.
+// Girar sobre el eje, inclinar y llevar a la pantalla es lineal: con el punto
+// (x, z) en el plano que gira y su altura h,
+//   pantalla x = cx - ahx * h + ax * x + az * z
+//   pantalla y = cy + bhy * h + bx * x + bz * z
+function draw_group(k, c, sprite, bc, bs, tc, ts, near, hot_x, hot_y) {
+    var g = groups[k];
+    var gc = g.c;
+    var gs = g.s;
+    var gh = g.h;
+    var gb = g.band;
+    var gz = g.size;
+    var px = xs[k];
+    var py = ys[k];
+    var pz = sizes[k];
+    var pa = alphas[k];
+    var qx = trail_xs[k];
+    var qy = trail_ys[k];
+    var qa = trail_alphas[k];
+    var cx = c.x;
+    var cy = c.y;
+    var R = c.r;
+    var ct = c.ct;
+    var st = c.st;
+    var ax = R * c.cr;
+    var az = R * c.sr * st;
+    var ahx = R * c.sr * ct;
+    var bx = R * c.sr;
+    var bz = 0 - R * c.cr * st;
+    var bhy = R * c.cr * ct;
+    var scale = R / 600;
+    var nnear = near.length;
+    var total = math.floor(gc.length * detail);
+    if (px.length > total) {   // la lista más corta dice cuántas se dibujan
+        px = [];
+        qx = [];
+        xs[k] = px;
+        trail_xs[k] = qx;
+    }
+    for (var i = 0; i < total; i += 1) {
+        var b = gb[i];
+        var c0 = gc[i];
+        var s0 = gs[i];
+        var h = gh[i];
+        var cb = bc[b];
+        var sb = bs[b];
+        var x = c0 * cb - s0 * sb;
+        var z = s0 * cb + c0 * sb;
+        var hx = cx - ahx * h;   // la parte de la altura: la misma para la estela
+        var hy = cy + bhy * h;
+        var sx = hx + ax * x + az * z;
+        var sy = hy + bx * x + bz * z;
+        var z1 = h * st + z * ct;
+        var depth = 0.6 + z1 * 0.21;
+        // Dentro de otra nube, la partícula se queda en su superficie y brilla.
+        var hot = false;
+        for (var j = 0; j < nnear; j += 1) {
+            var o = near[j];
+            var dx = sx - o.x;
+            var dy = sy - o.y;
+            var d2 = dx * dx + dy * dy;
+            var body = o.r * BODY;
+            if (d2 < body * body) {
+                var d = math.sqrt(d2) + 0.001;
+                sx = o.x + dx / d * body;
+                sy = o.y + dy / d * body;
+                hot = true;
+            }
+        }
+        if (hot) {
+            hot_x.push(sx);
+            hot_y.push(sy);
+            pa[i] = 0;
+            qa[i] = 0;
+        } else {
+            pa[i] = depth;
+            qa[i] = depth * 0.3;
+        }
+        px[i] = sx;
+        py[i] = sy;
+        pz[i] = gz[i] * scale * (1 + z1 * 0.22);
+        // La estela: la misma partícula un poco antes, más tenue.
+        var cb2 = tc[b];
+        var sb2 = ts[b];
+        var tx = c0 * cb2 - s0 * sb2;
+        var tz = s0 * cb2 + c0 * sb2;
+        qx[i] = hx + ax * tx + az * tz;
+        qy[i] = hy + bx * tx + bz * tz;
+    }
+    karakuri.sprites(sprite, qx, qy, 0, R / 900, qa);
+    karakuri.sprites(sprite, px, py, 0, pz, pa);
+}
+
+function draw_cloud(c) {
+    var dots = DOTS[c.colors];
+    // El resplandor del centro y el eje, de polo a polo.
+    for i in 6 { karakuri.circle(c.x, c.y, c.r * (0.2 + i * 0.16), COLORS[c.colors][1], 0.06 - i * 0.008); }
+    var ex = c.ct * c.sr * c.r * 1.35;
+    var ey = c.ct * c.cr * c.r * 1.35;
+    karakuri.line(c.x + ex, c.y - ey, c.x - ex, c.y + ey, 1.2, COLORS[c.colors][2], 0.3);
+    // Giro de cada banda ahora y un poco antes (la estela).
+    var bc = [];
+    var bs = [];
+    var tc = [];
+    var ts = [];
+    for (v in speed) {
+        var a = time * v + c.spin;
+        bc.push(math.cos(a));
+        bs.push(math.sin(a));
+        tc.push(math.cos(a - TRAIL * v));
+        ts.push(math.sin(a - TRAIL * v));
+    }
+    var near = clouds.filter(o => o != c && math.hypot(o.x - c.x, o.y - c.y) < c.r * 1.95 + o.r * BODY);
+    var hot_x = [];
+    var hot_y = [];
+    for k in 3 { draw_group(k, c, dots[k], bc, bs, tc, ts, near, hot_x, hot_y); }
+    karakuri.sprites(HOT, hot_x, hot_y, 0, c.r / 330);
+}
+
+// Chispas donde chocan dos nubes: salen hacia los lados del choque.
+var sparks = [];
+for i in SPARKS { sparks.push({side: gauss() * 2, start: math.random()}); }
+function draw_sparks(hit) {
+    for (s in sparks) {
+        var phase = (s.start + time * 1.4) % 1;
+        var reach = s.side * hit.r * (0.1 + phase * 0.8) * (0.45 + hit.power);
+        var away = (phase - 0.5) * 12;
+        karakuri.sprite(phase < 0.3 ? HOT : SPARK, hit.x - hit.ny * reach + hit.nx * away, hit.y + hit.nx * reach + hit.ny * away,
+                        0, (1 + (1 - phase) * 2) / 4, (1 - phase) * math.min(1, 0.55 + hit.power * 2));
+    }
+    for i in 4 {
+        karakuri.circle(hit.x, hit.y, hit.r * (0.08 + i * 0.1) * (0.5 + hit.power), "#ffaa5a",
+                        math.min(0.25, hit.power) * (1 - i * 0.22));
+    }
+}
+
+function draw() {
+    frames += 1;
+    draw_stars(karakuri.view());
+    for (c in clouds) { draw_cloud(c); }
+    for (hit in contacts) { draw_sparks(hit); }
+}
+
+function Hud() {
+    return <column p-4 gap-2>
+        <text size="22">Particles</text>
+        <text size="13" color="muted">{count + (count == 1 ? " cloud" : " clouds") + " · " + particles + " particles · " + fps + " FPS" + (paused ? " · paused" : colliding ? " · collision" : "")}</text>
+        <row gap-2 h-auto>
+            <button w-28 onClick={add_cloud}>Add cloud</button>
+            <button w-24 onClick={remove_cloud}>Remove</button>
+            <button w-24 onClick={toggle_pause}>{paused ? "Resume" : "Pause"}</button>
+        </row>
+        <text size="12" color="muted">Drag the clouds · arrows move the first one · Space adds another</text>
+    </column>;
+}
+
+function start() {
+    if (clouds.length == 0) { add_cloud(); add_cloud(); }
+}
+karakuri.window(Hud, {title: "Particles", width: 1000, height: 680, fit: "expand", background: "#03040a", update: dt => { start(); update(dt); }, draw});
+var s = karakuri.stats();
+console.log(`${count} clouds, ${math.round(detail * 100)}% of the particles: ${math.round(s.fps)} FPS, ${s.sprites} sprites in ${s.draw_calls} draw calls`);

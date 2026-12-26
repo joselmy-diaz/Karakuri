@@ -49,7 +49,15 @@ if [ -f "$TMP/game.png" ]; then
     done
 fi
 for f in "$GAMES"/*.pz; do
+    grep -q "^!# module$" "$f" && continue   # lo usa otro ejemplo
     out=$(SDL_VIDEODRIVER=dummy TRAMA_FRAMES=5 "$CTL" "$f" 2>&1)
     check "ejemplo $(basename "$f")" 'case "$out" in *❌*|*⚠*) echo "$out"; false;; esac'
 done
+# worm: la maestra, sin el plugin learn (lo dice y se apaga) y, si está, una lección entera.
+teach() { sed "s#EXAMPLES#$GAMES#" "$SRC/teacher.pz" > "$TMP/teacher.pz"; "$CTL" "$TMP/teacher.pz" 2>&1; }
+out=$(teach)
+case "$out" in
+    *"needs the plugin learn"*) check "worm sin el plugin learn" 'echo "$out" | grep -qx "off true"';;
+    *) check "worm aprende con learn" 'echo "$out" | grep -qE "^on true lessons 1 (gpu|cpu)" || { echo "$out"; false; }';;
+esac
 [ "$fails" = 0 ]
