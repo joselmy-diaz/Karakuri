@@ -251,7 +251,7 @@ function revive(flat) {
 }
 
 // La red de un archivo, o null (y dice por qué).
-function open(path) { return usable(path, networks.load(path)); }
+function open(path) { return usable(path, files.reach(() => networks.load(path))); }
 function usable(path, read) {
     var net = read?.net == null ? null : revive(read.net);
     if (net == null) {
@@ -292,7 +292,7 @@ function open_chosen(path) {
 // Las de una carpeta, cada una en su familia. Las que falten son hijas de estas.
 function open_set(folder) {
     var saved = [];
-    var found = networks.load_set(paths_of(folder)) ?? [];
+    var found = files.reach(() => networks.load_set(paths_of(folder))) ?? [];
     for (one in found) {
         var net = usable(path_of(folder, one.index), one);
         if (net != null) { saved.push({family: one.index, net}); }
@@ -334,7 +334,7 @@ function choose_family(family) {
 
 // Qué hay en el archivo elegido (los grandes no: son de otra cosa).
 function look_at(path, size) {
-    var read = size < 200000 ? networks.load(path) : null;
+    var read = size < 200000 ? files.reach(() => networks.load(path)) : null;
     var net = read?.net;
     if (net == null) {
         about = size < 200000 ? read?.error ?? "It could not be read" : "Too big for this game";
@@ -355,7 +355,8 @@ function open_file(how) {
 
 // ¿Se puede guardar? Para reemplazar o crear una carpeta, hay que pulsar dos veces.
 function may_save(what, paths) {
-    var now_there = networks.existing(files.folder(), paths) ?? {folder: false, files: []};
+    var now_there = files.reach(() => networks.existing(files.folder(), paths));
+    if (now_there == null) { say(files.state.problem); return false; }
     var there = now_there.files;
     var ask = !now_there.folder ? "There is no folder " + short(files.folder()) + ": press again to create it"
             : there.length > 0 ? (there.length == 1 ? short(there[0]) + " exists" : there.length + " files exist") + ": press again to replace"
@@ -367,7 +368,7 @@ function may_save(what, paths) {
         return false;
     }
     sure = "";
-    if (!now_there.folder) { networks.make_folder(files.folder()); }
+    if (!now_there.folder) { files.reach(() => networks.make_folder(files.folder())); }
     return true;
 }
 
@@ -379,8 +380,8 @@ function save(what, list) {
     }
     if (!may_save(what, list.map(one => one.path))) { return; }
     // Sin las funciones de sus neuronas: no viajan, y el archivo se hace con su código.
-    var wrong = networks.save(list.map(one => ({path: one.path, net: {
-        sizes: one.net.sizes, weights: one.net.weights, code: one.net.code, inputs: one.net.inputs, outputs: one.net.outputs}})));
+    var wrong = files.reach(() => networks.save(list.map(one => ({path: one.path, net: {
+        sizes: one.net.sizes, weights: one.net.weights, code: one.net.code, inputs: one.net.inputs, outputs: one.net.outputs}}))));
     if (wrong != "") {
         say(wrong ?? "They could not be saved");
         return;
@@ -1195,9 +1196,9 @@ function Hud() {
 view.place(at.x, at.y, at.board);
 restart();
 // Las guardadas, si hay.
-if ((networks.existing(HOME, paths_of(HOME))?.files ?? []).length > 0) {
+if ((files.reach(() => networks.existing(HOME, paths_of(HOME)))?.files ?? []).length > 0) {
     open_set(HOME);
-} else if ((networks.existing(HOME, [HOME + "/winner.onnx"])?.files ?? []).length > 0) {
+} else if ((files.reach(() => networks.existing(HOME, [HOME + "/winner.onnx"]))?.files ?? []).length > 0) {
     open_everywhere(HOME + "/winner.onnx");
 }
 karakuri.window(Hud, {title: "Worm arena", width: WIDTH, height: HEIGHT, fit: "expand", background: BACKGROUND,

@@ -4,14 +4,21 @@
 //   files.show("./worm", "net-1.onnx");       // empieza ahí, con ese nombre
 //   <files.Files scale={1} onPick={path => ...}/>
 //   files.path()                              // el elegido o escrito
-!# export state, show, refresh, suggest, path, folder, Files
+!# export state, reach, show, refresh, suggest, path, folder, Files
 !# import "trama"
 !# connect "../worm_networks.pz" in networks
 
 var ENDING = ".onnx";
 // folder y name: lo escrito. listed: la carpeta de la lista. picked: el nombre
 // se eligió en la lista (y una sugerencia no lo cambia).
-var state = {folder: ".", name: "", listed: "", entries: [], missing: false, picked: false, suggested: ""};
+var state = {folder: ".", name: "", listed: "", entries: [], missing: false, problem: "", picked: false, suggested: ""};
+
+// En un navegador lo que se pide a worm_networks.pz puede fallar porque no haya conexión: se dice y
+// se sigue con `otherwise`. En una ventana un fallo es del programa, y sale con su línea.
+function reach(work, otherwise = null) {
+    if (!(env("HOME") == null)) { return work(); }
+    try { return work(); } catch (e) { state.problem = e.message; return otherwise; }
+}
 
 function clean(text) {
     var folder = text.trim();
@@ -27,7 +34,8 @@ function folder() { return clean(state.folder); }
 function refresh() {
     state.folder = folder();
     state.listed = state.folder;
-    var found = networks.look(state.folder);
+    state.problem = "";
+    var found = reach(() => networks.look(state.folder));
     state.missing = found == null;
     state.entries = found ?? [];
 }
@@ -88,7 +96,7 @@ function Files({scale = 1, height = 200, onPick}) {
             <button onClick={refresh} height={30 * scale} width={56 * scale} size={small} padding={7 * scale}>Go</button>
         </row>
         <scroll w-full height={height * scale} bg-canvas rounded-lg padding={6 * scale} gap={2 * scale}>
-            {state.missing && <text size={small} text-warning>There is no folder {state.listed}</text>}
+            {state.missing && <text size={small} text-warning>{state.problem != "" ? state.problem : "There is no folder " + state.listed}</text>}
             {!state.missing && state.entries.length == 0 && <text size={small} text-muted>No networks here</text>}
             {state.entries.map(one => <row id={one.path} w-full height={26 * scale} items-center rounded padding={5 * scale}
                     hover:bg-primary/20 bg-primary/40={!one.dir && one.path == path()} cursor-pointer
