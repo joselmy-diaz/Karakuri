@@ -59,9 +59,9 @@ sirve para suavizar el movimiento si la pantalla va más rápido que `rate`.
 
 ## Cómo funciona
 
-- **No enlaza Trama ni SDL.** Usa `trama_set_layer` (`include/trama_layer.h` de Trama; otra
-  carpeta, con `-DKARAKURI_TRAMA_INCLUDE`) para poner una capa en la ventana que abre
-  `trama.window`. Trama pinta la interfaz en una textura transparente, que
+- **No enlaza Trama ni SDL.** Llama a `trama_open_window` (`include/trama_window.h` de
+  Trama; otra carpeta, con `-DKARAKURI_TRAMA_INCLUDE`), que abre la ventana con su vista, sus
+  opciones y una capa: el juego. Trama pinta la interfaz en una textura transparente, que
   solo se repinta si cambia (`src/gl_layer.c` de Trama), y la mezcla encima.
 - **Pasos fijos** (`src/timing.c`): como mucho 8 por frame. Si el juego no da
   más de sí, va más lento en vez de atascarse.

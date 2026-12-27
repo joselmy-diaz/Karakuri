@@ -9,13 +9,13 @@
 //       draw: () => { karakuri.sprite(ship, x, 300); }
 //   });
 //
-// La ventana la abre trama.window con una capa (trama_layer.h): el juego se
+// La ventana la abre Trama con una capa (trama_window.h): el juego se
 // pinta debajo y la vista (el marcador, los menús) encima. `update` va a
 // pasos fijos (`rate` por segundo) y `draw`, una vez por frame.
 
 #include "karakuri.h"
 
-#include "kintsugi_sdk.h"
+#include "trama_window.h"
 
 #include <limits.h>
 #include <math.h>
@@ -60,23 +60,7 @@ static _Thread_local KkImages images;
 
 // ---------------------------------------------------------------- argumentos
 
-static bool outside_daemon(KContext *ctx, const char *function) {
-    KvmInfo info;
-    kvm_info(kctx_vm(ctx), &info);
-    if (!info.in_daemon) return true;
-    LOG_ERROR("karakuri.%s is not available to scripts installed in the daemon", function);
-    return false;
-}
-
-static double number_or(KValue value, double fallback) {
-    return kv_is_number(value) ? kv_to_number(value) : fallback;
-}
-
-static KValue number_value(double x) {
-    return x == floor(x) && fabs(x) < 9007199254740992.0 ? kv_int((int64_t)x) : kv_double(x);
-}
-
-static void put(KValue dict, const char *key, double value) { dc_dict_put(dict, key, number_value(value)); }
+static void put(KValue dict, const char *key, double value) { kfn_put(dict, key, kv_num_value(value)); }
 
 // Un color: 0xRRGGBB como número o "#rrggbb".
 static bool read_color(KValue value, uint32_t *rgb) {
@@ -93,12 +77,8 @@ static bool read_color(KValue value, uint32_t *rgb) {
     return true;
 }
 
-static KValue option(KValue options, const char *name) {
-    return dc_is_dict(options) ? dc_dict_get(options, name) : KV_NULL;
-}
-
 static bool is_smooth(KValue options) {
-    KValue smooth = option(options, "smooth");
+    KValue smooth = kfn_option(options, "smooth");
     return kv_is_null(smooth) || kv_is_true(smooth);
 }
 
@@ -203,40 +183,6 @@ static const TramaLayer LAYER = {
 
 // ---------------------------------------------------------------- la ventana
 
-// La Trama que usa el programa: sus funciones y cómo se le pone una capa.
-typedef struct {
-    Fun window, element;
-    TramaSetLayer set_layer;
-} Trama;
-
-static Fun module_function(KValue module, const char *name) {
-    KValue function = dc_is_dict(module) ? dc_dict_get(module, name) : KV_NULL;
-    return kv_is_null(function) ? NULL : dc_function_get(function);
-}
-
-static bool find_trama(struct VM *vm, Trama *trama) {
-    trama->set_layer = (TramaSetLayer)plugin_autoload_symbol("trama", TRAMA_SET_LAYER_SYMBOL);
-    KValue module = kvm_root_get(vm, "trama");
-    trama->window = module_function(module, "window");
-    trama->element = module_function(module, "element");
-    dc_release(module);
-    return trama->window && trama->element && trama->set_layer;
-}
-
-// Sin vista, una vacía.
-static KValue empty_view(KContext *ctx, const Trama *trama) {
-    KValue args = dc_array_new(3), tag = dc_string_new("column"), attributes = dc_tree_new(), children = dc_array_new(1);
-    dc_array_push(args, tag);
-    dc_array_push(args, attributes);
-    dc_array_push(args, children);
-    dc_release(tag);
-    dc_release(attributes);
-    dc_release(children);
-    KValue view = trama->element(ctx, args, KV_NULL);
-    dc_release(args);
-    return view;
-}
-
 KFN_DESC(karakuri_window) {
     return "Opens a game window: window(view, options). The view (a Trama component, or null) is drawn over the game. "
            "Options: update (function(dt), called `rate` times per second: 120), draw (function(blend), once per "
@@ -247,30 +193,30 @@ KFN_DESC(karakuri_window) {
 }
 KFN_FUN(karakuri_window) {
     (void)self;
-    if (!outside_daemon(ctx, "window")) return KV_NULL;
+    if (!kfn_outside_daemon(ctx, "karakuri.window")) return KV_NULL;
     KValue view = kfn_arg(args, 0), options = kfn_arg(args, 1);
     if (game.open) {
         LOG_ERROR("karakuri.window: there is already a game window open");
         return KV_FALSE;
     }
-    KValue update = option(options, "update"), draw = option(options, "draw");
+    KValue update = kfn_option(options, "update"), draw = kfn_option(options, "draw");
     if ((!kv_is_null(update) && !vm_is_callable(update)) || (!kv_is_null(draw) && !vm_is_callable(draw))) {
         LOG_ERROR("karakuri.window: update and draw must be functions");
         return KV_FALSE;
     }
-    double rate = number_or(option(options, "rate"), DEFAULT_RATE);
+    double rate = kv_number_or(kfn_option(options, "rate"), DEFAULT_RATE);
     if (!(rate >= 10.0 && rate <= 1000.0)) {
         LOG_ERROR("karakuri.window: rate must be between 10 and 1000 updates per second");
         return KV_FALSE;
     }
     uint32_t background = 0;
-    KValue color = option(options, "background");
+    KValue color = kfn_option(options, "background");
     if (!kv_is_null(color) && !read_color(color, &background)) {
         LOG_ERROR("karakuri.window: background must be a color like \"#101820\"");
         return KV_FALSE;
     }
     Fit fit = FIT_CONTAIN;
-    KValue fit_name = option(options, "fit");
+    KValue fit_name = kfn_option(options, "fit");
     if (!kv_is_null(fit_name)) {
         const char *name = dc_is_string(fit_name) ? dc_string_chars(fit_name) : "";
         if (strcmp(name, "expand") == 0) fit = FIT_EXPAND;
@@ -280,17 +226,17 @@ KFN_FUN(karakuri_window) {
             return KV_FALSE;
         }
     }
-    KValue world = option(options, "world");
+    KValue world = kfn_option(options, "world");
     KValue sized = kv_is_null(world) ? options : world;
-    double world_width = number_or(option(sized, "width"), 0.0), world_height = number_or(option(sized, "height"), 0.0);
+    double world_width = kv_number_or(kfn_option(sized, "width"), 0.0), world_height = kv_number_or(kfn_option(sized, "height"), 0.0);
     bool has_world = world_width >= 1.0 && world_height >= 1.0;
     if (!kv_is_null(world) && !has_world) {
         LOG_ERROR("karakuri.window: world must be {width, height}");
         return KV_FALSE;
     }
-    Trama trama;
-    if (!find_trama(kctx_vm(ctx), &trama)) {
-        LOG_ERROR("karakuri.window: this Trama cannot show games (it has no set_layer)");
+    TramaOpenWindow open_window = (TramaOpenWindow)plugin_autoload_symbol("trama", TRAMA_OPEN_WINDOW_SYMBOL);
+    if (!open_window) {
+        LOG_ERROR("karakuri.window: it needs Trama, of the same version as Karakuri: install them together");
         return KV_FALSE;
     }
 
@@ -305,15 +251,7 @@ KFN_FUN(karakuri_window) {
     kk_timing_start(&game.timing, rate);
     kk_batch_begin(&game.batch);
 
-    KValue own_view = kv_is_null(view) ? empty_view(ctx, &trama) : KV_NULL;
-    KValue window_args = dc_array_new(2);
-    dc_array_push(window_args, kv_is_null(view) ? own_view : view);
-    if (dc_is_dict(options)) dc_array_push(window_args, options);
-    trama.set_layer(&LAYER);
-    KValue result = trama.window(ctx, window_args, KV_NULL);
-    trama.set_layer(NULL);
-    dc_release(window_args);
-    dc_release(own_view);
+    KValue result = open_window(ctx, view, options, &LAYER, "karakuri.window");
     game.open = false;
     game.update = game.draw = KV_NULL;
     kk_batch_free(&game.batch);
@@ -334,17 +272,13 @@ KFN_DESC(karakuri_image) {
 }
 KFN_FUN(karakuri_image) {
     (void)self;
-    if (!outside_daemon(ctx, "image")) return KV_NULL;
+    if (!kfn_outside_daemon(ctx, "karakuri.image")) return KV_NULL;
     const char *path = kfn_text(args, 0);
     if (!path) return sprite_or_error(0, "image", "give the path of a PNG or JPEG");
     char full[PATH_MAX];
-    const char *script = kvm_script_path(kctx_vm(ctx)), *slash = script ? strrchr(script, '/') : NULL;
-    if (path[0] != '/' && slash) {
-        int n = snprintf(full, sizeof full, "%.*s/%s", (int)(slash - script), script, path);
-        if (n > 0 && (size_t)n < sizeof full) path = full;
-    }
+    if (!kvm_path(kctx_vm(ctx), path, full, sizeof full)) return sprite_or_error(0, "image", "the path is too long");
     char error[PATH_MAX + 128] = { 0 };
-    return sprite_or_error(kk_images_load(&images, path, is_smooth(kfn_arg(args, 1)), error, sizeof error), "image",
+    return sprite_or_error(kk_images_load(&images, full, is_smooth(kfn_arg(args, 1)), error, sizeof error), "image",
                            error);
 }
 
@@ -398,7 +332,7 @@ KFN_FUN(karakuri_cut) {
     (void)self;
     int at[5];
     for (uint32_t i = 0; i < 5; i++) {
-        double n = number_or(kfn_arg(args, i), -1.0);
+        double n = kv_number_or(kfn_arg(args, i), -1.0);
         at[i] = n >= 0.0 && n <= INT_MAX ? (int)n : 0;
         if (n < 0.0) return sprite_or_error(0, "cut", "use cut(sprite, x, y, width, height)");
     }
@@ -411,7 +345,7 @@ KFN_DESC(karakuri_size) { return "The size of a sprite in pixels: {width, height
 KFN_FUN(karakuri_size) {
     (void)ctx;
     (void)self;
-    double id = number_or(kfn_arg(args, 0), 0.0);
+    double id = kv_number_or(kfn_arg(args, 0), 0.0);
     if (!(id >= 1.0 && id < images.sprite_count)) return KV_NULL;
     const KkSprite *sprite = &images.sprites[(uint32_t)id];
     KValue size = dc_tree_new();
@@ -429,7 +363,7 @@ static bool can_draw(const char *function) {
 }
 
 static const KkSprite *sprite_arg(KValue value, uint32_t *id, const char *function) {
-    double n = number_or(value, 0.0);
+    double n = kv_number_or(value, 0.0);
     if (n >= 1.0 && n < images.sprite_count) {
         *id = (uint32_t)n;
         return &images.sprites[*id];
@@ -454,12 +388,12 @@ KFN_FUN(karakuri_sprite) {
     uint32_t id;
     const KkSprite *sprite;
     if (!can_draw("sprite") || !(sprite = sprite_arg(kfn_arg(args, 0), &id, "sprite"))) return KV_NULL;
-    float scale = (float)number_or(kfn_arg(args, 4), 1.0);
+    float scale = (float)kv_number_or(kfn_arg(args, 4), 1.0);
     if (game.batch.count < MAX_SPRITES) {
-        kk_batch_add(&game.batch, &images, id, (float)number_or(kfn_arg(args, 1), 0.0),
-                     (float)number_or(kfn_arg(args, 2), 0.0), (float)sprite->width * scale,
-                     (float)sprite->height * scale, (float)number_or(kfn_arg(args, 3), 0.0),
-                     color_arg(kfn_arg(args, 6)), (float)number_or(kfn_arg(args, 5), 1.0));
+        kk_batch_add(&game.batch, &images, id, (float)kv_number_or(kfn_arg(args, 1), 0.0),
+                     (float)kv_number_or(kfn_arg(args, 2), 0.0), (float)sprite->width * scale,
+                     (float)sprite->height * scale, (float)kv_number_or(kfn_arg(args, 3), 0.0),
+                     color_arg(kfn_arg(args, 6)), (float)kv_number_or(kfn_arg(args, 5), 1.0));
     }
     return KV_NULL;
 }
@@ -471,11 +405,11 @@ typedef struct {
 } Column;
 
 static Column column(KValue value, double fallback) {
-    return (Column){ .list = dc_is_array(value) ? value : KV_NULL, .same = number_or(value, fallback) };
+    return (Column){ .list = dc_is_array(value) ? value : KV_NULL, .same = kv_number_or(value, fallback) };
 }
 
 static float column_at(const Column *c, uint32_t i) {
-    return (float)(kv_is_null(c->list) ? c->same : number_or(dc_array_get(c->list, i), c->same));
+    return (float)(kv_is_null(c->list) ? c->same : kv_number_or(dc_array_get(c->list, i), c->same));
 }
 
 KFN_DESC(karakuri_sprites) {
@@ -517,10 +451,10 @@ KFN_FUN(karakuri_rect) {
     (void)ctx;
     (void)self;
     if (!can_draw("rect") || !kk_images_ready(&images) || game.batch.count >= MAX_SPRITES) return KV_NULL;
-    float x = (float)number_or(kfn_arg(args, 0), 0.0), y = (float)number_or(kfn_arg(args, 1), 0.0);
-    float width = (float)number_or(kfn_arg(args, 2), 0.0), height = (float)number_or(kfn_arg(args, 3), 0.0);
+    float x = (float)kv_number_or(kfn_arg(args, 0), 0.0), y = (float)kv_number_or(kfn_arg(args, 1), 0.0);
+    float width = (float)kv_number_or(kfn_arg(args, 2), 0.0), height = (float)kv_number_or(kfn_arg(args, 3), 0.0);
     kk_batch_add(&game.batch, &images, 0, x + width * 0.5f, y + height * 0.5f, width, height, 0.0f,
-                 color_arg(kfn_arg(args, 4)), (float)number_or(kfn_arg(args, 5), 1.0));
+                 color_arg(kfn_arg(args, 4)), (float)kv_number_or(kfn_arg(args, 5), 1.0));
     return KV_NULL;
 }
 
@@ -532,10 +466,10 @@ KFN_FUN(karakuri_circle) {
     (void)self;
     uint32_t circle;
     if (!can_draw("circle") || game.batch.count >= MAX_SPRITES || !(circle = kk_images_circle(&images))) return KV_NULL;
-    float size = (float)number_or(kfn_arg(args, 2), 0.0) * 2.0f;
-    kk_batch_add(&game.batch, &images, circle, (float)number_or(kfn_arg(args, 0), 0.0),
-                 (float)number_or(kfn_arg(args, 1), 0.0), size, size, 0.0f, color_arg(kfn_arg(args, 3)),
-                 (float)number_or(kfn_arg(args, 4), 1.0));
+    float size = (float)kv_number_or(kfn_arg(args, 2), 0.0) * 2.0f;
+    kk_batch_add(&game.batch, &images, circle, (float)kv_number_or(kfn_arg(args, 0), 0.0),
+                 (float)kv_number_or(kfn_arg(args, 1), 0.0), size, size, 0.0f, color_arg(kfn_arg(args, 3)),
+                 (float)kv_number_or(kfn_arg(args, 4), 1.0));
     return KV_NULL;
 }
 
@@ -546,11 +480,11 @@ KFN_FUN(karakuri_line) {
     (void)ctx;
     (void)self;
     if (!can_draw("line") || !kk_images_ready(&images) || game.batch.count >= MAX_SPRITES) return KV_NULL;
-    float x1 = (float)number_or(kfn_arg(args, 0), 0.0), y1 = (float)number_or(kfn_arg(args, 1), 0.0);
-    float x2 = (float)number_or(kfn_arg(args, 2), 0.0), y2 = (float)number_or(kfn_arg(args, 3), 0.0);
+    float x1 = (float)kv_number_or(kfn_arg(args, 0), 0.0), y1 = (float)kv_number_or(kfn_arg(args, 1), 0.0);
+    float x2 = (float)kv_number_or(kfn_arg(args, 2), 0.0), y2 = (float)kv_number_or(kfn_arg(args, 3), 0.0);
     kk_batch_add(&game.batch, &images, 0, (x1 + x2) * 0.5f, (y1 + y2) * 0.5f, hypotf(x2 - x1, y2 - y1),
-                 (float)number_or(kfn_arg(args, 4), 1.0), atan2f(y2 - y1, x2 - x1), color_arg(kfn_arg(args, 5)),
-                 (float)number_or(kfn_arg(args, 6), 1.0));
+                 (float)kv_number_or(kfn_arg(args, 4), 1.0), atan2f(y2 - y1, x2 - x1), color_arg(kfn_arg(args, 5)),
+                 (float)kv_number_or(kfn_arg(args, 6), 1.0));
     return KV_NULL;
 }
 
@@ -565,9 +499,9 @@ KFN_FUN(karakuri_camera) {
     reset_camera();
     if (!kv_is_number(kfn_arg(args, 0))) return KV_NULL;
     KkBatch *batch = &game.batch;
-    batch->camera_x = (float)number_or(kfn_arg(args, 0), 0.0);
-    batch->camera_y = (float)number_or(kfn_arg(args, 1), 0.0);
-    batch->zoom = (float)number_or(kfn_arg(args, 2), 1.0) * game.scale;
+    batch->camera_x = (float)kv_number_or(kfn_arg(args, 0), 0.0);
+    batch->camera_y = (float)kv_number_or(kfn_arg(args, 1), 0.0);
+    batch->zoom = (float)kv_number_or(kfn_arg(args, 2), 1.0) * game.scale;
     batch->origin_x += game.view_width * game.scale * 0.5f;
     batch->origin_y += game.view_height * game.scale * 0.5f;
     return KV_NULL;
