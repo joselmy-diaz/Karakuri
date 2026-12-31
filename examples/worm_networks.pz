@@ -1,26 +1,15 @@
-// Los archivos de las redes de worm.pz (.onnx): verlos, abrirlos y guardarlos. En una
-// ventana va dentro del juego y llega a cualquier carpeta; con el juego abierto en un
-// navegador corre en el equipo que lo sirve y solo ve worm/, si se acepta:
+// Los archivos de las redes de worm.pz (.onnx), que se guardan desde partinIde. En una ventana va
+// dentro del juego; con el juego abierto en un navegador corre en el equipo que lo sirve y solo
+// ve networks/, si se acepta:
 //   kintsugictl module allow worm_networks.pz
 !# module
-!# export look, existing, load, load_set, make_folder, save
-!# permission files.write "./worm"
+!# export existing, load, load_set
+!# permission files.read "./networks"
 !# import "fs"
 !# import "neural/onnx" in onnx
 
-var ENDING = ".onnx";
-
-// Lo que hay en una carpeta: subcarpetas y redes. null si no existe.
-function look(folder) {
-    if (!fs.is_dir(folder)) { return null; }
-    var all = fs.list(folder) ?? [];
-    return [...all.filter(one => one.dir), ...all.filter(one => !one.dir && one.name.endsWith(ENDING))]
-        .map(one => ({name: one.name, path: one.path, dir: one.dir, size: one.size}));
-}
 // {folder: si está, files: los de `paths` que ya existen}.
 function existing(folder, paths) { return {folder: fs.is_dir(folder), files: paths.filter(path => fs.exists(path))}; }
-function make_folder(folder) { return fs.mkdir(folder); }
-
 // De una red viaja lo que la define: las funciones de sus neuronas no caben en un mensaje.
 function flat(net) { return {sizes: net.sizes, weights: net.weights, code: net.code, inputs: net.inputs, outputs: net.outputs}; }
 
@@ -36,9 +25,4 @@ function load_set(paths) {
         if (fs.exists(paths[i])) { found.push({index: i, ...load(paths[i])}); }
     }
     return found;
-}
-// Guarda [{net, path}]; "" o qué falló.
-function save(list) {
-    for (one in list) { if (!onnx.save(one.net, one.path)) { return onnx.error(); } }
-    return "";
 }

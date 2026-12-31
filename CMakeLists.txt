@@ -47,12 +47,19 @@ add_test(NAME KarakuriCoreTests COMMAND KarakuriCoreTests)
 get_filename_component(_preset ${CMAKE_BINARY_DIR} NAME)
 set(KARAKURI_TRAMA_PLUGINS "${CMAKE_CURRENT_SOURCE_DIR}/../Trama/out/build/${_preset}/plugins" CACHE PATH "Carpeta con el plugin trama, para las pruebas")
 if(EXISTS "${KARAKURI_TRAMA_PLUGINS}/libtrama.so" OR EXISTS "${Kintsugi_PLUGINS_DIR}/libtrama.so")
-    add_test(NAME KarakuriGames
-        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/run.sh ${Kintsugi_CTL}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts ${CMAKE_CURRENT_SOURCE_DIR}/examples)
-    set_tests_properties(KarakuriGames PROPERTIES LABELS "scripts" TIMEOUT 120
-        ENVIRONMENT "KINTSUGI_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins:${KARAKURI_TRAMA_PLUGINS}"
-        FAIL_REGULAR_EXPRESSION "(Address|Leak|Thread|Memory|UndefinedBehavior)Sanitizer")
+    # run: la lógica y los píxeles. examples: los ejemplos se abren. shapes: worm con
+    # redes de otras formas. lab: worm con sus redes cambiadas en marcha, como hace partinIde.
+    foreach(_test Games:run Examples:examples Shapes:shapes Lab:worm_lab)
+        string(REPLACE ":" ";" _test ${_test})
+        list(GET _test 0 _name)
+        list(GET _test 1 _script)
+        add_test(NAME Karakuri${_name}
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/${_script}.sh ${Kintsugi_CTL}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts ${CMAKE_CURRENT_SOURCE_DIR}/examples)
+        set_tests_properties(Karakuri${_name} PROPERTIES LABELS "scripts" TIMEOUT 120
+            ENVIRONMENT "KINTSUGI_PLUGIN_PATH=${CMAKE_BINARY_DIR}/plugins:${KARAKURI_TRAMA_PLUGINS}"
+            FAIL_REGULAR_EXPRESSION "(Address|Leak|Thread|Memory|UndefinedBehavior)Sanitizer")
+    endforeach()
 else()
     message(STATUS "Sin probar los juegos: falta el plugin de Trama (${KARAKURI_TRAMA_PLUGINS})")
 endif()

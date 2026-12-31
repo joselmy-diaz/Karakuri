@@ -1,10 +1,12 @@
 #!/bin/sh
 # Karakuri: la lógica sin pantalla y los píxeles con la GPU (sin ventana, con
 # el driver "offscreen" de SDL; si no hay OpenGL 3.3, esa parte se salta).
-# uso: run.sh <kintsugictl> <esta carpeta> <Karakuri/examples>
+# Los ejemplos, en examples.sh. uso: run.sh <kintsugictl> <esta carpeta>
 set -u
-CTL=$1; SRC=$2; GAMES=$3
+CTL=$1; SRC=$2
 export ASAN_OPTIONS="${ASAN_OPTIONS:-}:detect_leaks=0" VM_LOG_LEVEL=ERROR KARAKURI_FRAME_TIME=0.0166666667
+# TSan espera 1 s al acabar cada proceso, y aquí hay muchos: 50 ms.
+export TSAN_OPTIONS="${TSAN_OPTIONS:-} atexit_sleep_ms=50"
 unset TRAMA_RENDERER TRAMA_VSYNC TRAMA_CAPTURE TRAMA_SCALE
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/karakuri.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
@@ -48,16 +50,4 @@ if [ -f "$TMP/game.png" ]; then
         check "píxeles de $fit" 'python3 "$SRC/pixels.py" "$TMP/$fit.png" $fit'
     done
 fi
-for f in "$GAMES"/*.pz; do
-    grep -q "^!# module$" "$f" && continue   # lo usa otro ejemplo
-    out=$(SDL_VIDEODRIVER=dummy TRAMA_FRAMES=5 "$CTL" "$f" 2>&1)
-    check "ejemplo $(basename "$f")" 'case "$out" in *❌*|*⚠*) echo "$out"; false;; esac'
-done
-# worm: la maestra, sin el plugin learn (lo dice y se apaga) y, si está, una lección entera.
-teach() { sed "s#EXAMPLES#$GAMES#" "$SRC/teacher.pz" > "$TMP/teacher.pz"; "$CTL" "$TMP/teacher.pz" 2>&1; }
-out=$(teach)
-case "$out" in
-    *"needs the plugin learn"*) check "worm sin el plugin learn" 'echo "$out" | grep -qx "off true"';;
-    *) check "worm aprende con learn" 'echo "$out" | grep -qE "^on true lessons 1 (gpu|cpu)" || { echo "$out"; false; }';;
-esac
 [ "$fails" = 0 ]

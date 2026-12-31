@@ -5,18 +5,17 @@
 // en otros núcleos ("parallel"), así que aprender no frena lo que se ve.
 //
 //   evolution.work(8);           // ten 8 partidas en marcha, cada una en un núcleo, y vuelve
-//   evolution.set_code(1, 4, "max(sum, 0)");   // la misma neurona en todas
 //   evolution.seed([{family: 0, net}]);   // empieza de nuevo desde esas redes
 //   evolution.add(net, 2);       // una más, que compite con las que hay
 //   evolution.set_food(20);     // bolitas a la vez en las próximas partidas
 //   evolution.set_company(6, 0.5, 1.5);   // y lo que cuesta un paso cerca de otros (arena.set_company)
 //   evolution.vary(net)          // una parecida, con algunos pesos cambiados
-//   evolution.mutate(net)        // y con algunas neuronas que calculan de otra forma
-//   evolution.enroll(net)        // una alumna (teacher.pz): compite en la generación siguiente
+//   evolution.mutate(net)        // y con neuronas que calculan de otra forma o alguna de más
 //   evolution.state.best         // las ocho mejores redes (vacía al principio)
-!# export INPUTS, CORES, POPULATION, MOMENTS, state, work, choose, vary, mutate, set_code, set_food, set_company, fits, seed, add, enroll, set_moments
+!# export INPUTS, CORES, state, work, choose, vary, mutate, set_food, set_company, fits, seed, add
 !# import "parallel"
 !# import "neural" in neural
+!# import "neural/edit" in edit
 !# import "./game.pz" in arena
 
 var POPULATION = 128; // múltiplo de arena.FAMILIES
@@ -24,9 +23,6 @@ var KEEP = 8;         // las mejores, sin cambios
 var ROUNDS = 2;       // partidas por red, contra rivales distintos
 var LONGEST = 400;    // pasos de una partida de entrenamiento, como mucho
 var GAMES = POPULATION / arena.FAMILIES * ROUNDS;   // las de una generación
-var MOMENTS = 64;     // los que se apuntan de una partida, como mucho (rules.moments)
-var BEFORE = 8;       // y los pasos de cada gusano que cuentan antes de ganar energía
-var KEPT = 128;       // las partidas de las que se guardan
 var CORES = parallel.cores();
 var LAYERS = [12, 6, 4, 3];
 // Qué es cada entrada (arena.look) y cada salida (choose).
@@ -34,18 +30,15 @@ var INPUTS = ["block left", "block ahead", "block right", "food ahead", "food ri
               "rival ahead", "rival right", "rival life", "family ahead", "family right", "hunger"];
 var OUTPUTS = ["turn left", "go on", "turn right"];
 
-// games: las jugadas en total; rules: las de cada una (arena.create). moments: los de las
-// últimas partidas, un texto por cada una: "[lo que veía..., lo que hizo],...". place: en
-// qué puesto quedó la última alumna (0: aún ninguna).
-var state = {generation: 1, games: 0, best: [], food: 0, history: [], moments: [], place: 0,
-             rules: {food: arena.FOOD, nearby: arena.NEARBY, together: arena.TOGETHER, against: arena.AGAINST, moments: false}};
-var pupil = null;     // la que espera su turno para competir
+// games: las jugadas en total; rules: las de cada una (arena.create).
+var state = {generation: 1, games: 0, best: [],
+             rules: {food: arena.FOOD, nearby: arena.NEARBY, together: arena.TOGETHER, against: arena.AGAINST}};
 
-// Las redes que compiten, {net, points, food}. Una hija tiene net: null y sus
+// Las redes que compiten, {net, points}. Una hija tiene net: null y sus
 // padres, a y b, hasta que hace falta (net_of): hacer todas de golpe pararía el
 // juego un momento en cada generación.
 var nets = [];
-for (var i = 0; i < POPULATION; i += 1) { nets.push({net: neural.create(LAYERS, {inputs: INPUTS, outputs: OUTPUTS}), points: 0, food: 0}); }
+for (var i = 0; i < POPULATION; i += 1) { nets.push({net: neural.create(LAYERS, {inputs: INPUTS, outputs: OUTPUTS}), points: 0}); }
 
 // Las partidas de una generación. order: las redes barajadas, de ocho en ocho
 // desde first; running: las que se están jugando, [{players, waiter}].
@@ -67,16 +60,36 @@ function decide(net, seen) {
 
 function vary(net) { return neural.child(net, net, 0.2); }
 
+// Una de cada tres mutaciones crece: una neurona o una capa más. Al entrar no cambia
+// lo que da la red; vary la pone luego a trabajar.
+var WIDEST = 12;      // neuronas de una capa
+var DEEPEST = 6;      // capas, con las entradas y las salidas
+function grow(net) {
+    var last = net.sizes.length - 1;
+    var wide = [];
+    for (var layer = 1; layer < last; layer += 1) {
+        if (!neural.is_block(net, layer) && net.sizes[layer] < WIDEST) { wide.push(layer); }
+    }
+    if (wide.length > 0 && (net.sizes.length >= DEEPEST || math.random() < 0.7)) {
+        edit.add_neuron(net, wide[math.floor(math.random() * wide.length)]);
+    } else if (net.sizes.length < DEEPEST) {
+        edit.add_layer(net, last);
+    }
+}
+
 // Una parecida con otras neuronas: además de los pesos, de dos a cuatro de las
-// ocultas pasan a otro código de neural.PRESETS. Las de salida no: se comparan
+// ocultas (no las de un bloque de código) pasan a otro código de neural.PRESETS. Las de salida no: se comparan
 // entre sí para decidir.
 function mutate(net) {
-    var other = vary(net);
+    var other = neural.copy(net);
+    if (math.random() < 1 / 3) { grow(other); }
+    other = vary(other);
     var hidden = [];
-    for (var layer = 1; layer < LAYERS.length - 1; layer += 1) {
-        for (var n = 0; n < LAYERS[layer]; n += 1) { hidden.push({layer, n}); }
+    for (var layer = 1; layer < other.sizes.length - 1; layer += 1) {
+        if (neural.is_block(other, layer)) { continue; }
+        for (var n = 0; n < other.sizes[layer]; n += 1) { hidden.push({layer, n}); }
     }
-    for (var left = 2 + math.floor(math.random() * 3); left > 0; left -= 1) {
+    for (var left = 2 + math.floor(math.random() * 3); left > 0 && hidden.length > 0; left -= 1) {
         var one = hidden[math.floor(math.random() * hidden.length)];
         hidden = hidden.filter(it => it != one);   // ninguna dos veces
         var now_is = other.code[one.layer][one.n];
@@ -99,7 +112,7 @@ function shuffle() {
     return order;
 }
 
-function child_of(a, b) { return {net: null, a, b, points: 0, food: 0}; }
+function child_of(a, b) { return {net: null, a, b, points: 0}; }
 
 function net_of(one) {
     if (one.net == null) {
@@ -122,41 +135,15 @@ function parent() {
 
 function next_generation() {
     nets.sort((a, b) => b.points - a.points);
-    var total = 0;
-    for (one in nets) { total += one.food; }
-    state.food = total / POPULATION / ROUNDS;
-    state.history.push(state.food);
-    var place = nets.findIndex(one => one.pupil == true);
-    if (place >= 0) {
-        state.place = place + 1;
-        nets[place].pupil = false;
-    }
     state.best = nets.slice(0, arena.FAMILIES).map(one => neural.copy(net_of(one)));
     var next = [];
-    for (var i = 0; i < KEEP; i += 1) { next.push({net: nets[i].net, points: 0, food: 0}); }
+    for (var i = 0; i < KEEP; i += 1) { next.push({net: nets[i].net, points: 0}); }
     while (next.length < POPULATION) {
         next.push(child_of(parent(), parent()));
-    }
-    if (pupil != null) {   // en el sitio de una de las hijas
-        next[POPULATION - 1] = {net: pupil, points: 0, food: 0, pupil: true};
-        pupil = null;
     }
     nets = next;
     state.generation += 1;
 }
-
-// Cambia el código de una neurona en todas las redes: así lo que aprendan a
-// partir de ahora cuenta con él. Da qué está mal, o null.
-function set_code(layer, n, code) {
-    var wrong = neural.check(code);
-    if (wrong != null) { return wrong; }
-    for (one in nets) { neural.set_code(net_of(one), layer, n, code); }
-    for (net in state.best) { neural.set_code(net, layer, n, code); }
-    return null;
-}
-
-// ¿Se apuntan los momentos en los que se gana energía? (state.moments)
-function set_moments(on) { state.rules.moments = on; }
 
 function set_food(count) { state.rules.food = count; }
 
@@ -166,15 +153,13 @@ function set_company(nearby, together, against) {
     state.rules.against = against;
 }
 
-// ¿Es una red de las medidas de este juego?
-function fits(net) { return to_json(net.sizes) == to_json(LAYERS); }
+// ¿Sirve para este juego? Las entradas y las salidas, las mismas; por dentro puede tener otras
+// capas y bloques (desde partinIde): sus hijas salen solo de ella (neural.child).
+function fits(net) { return net.sizes[0] == LAYERS[0] && net.sizes[net.sizes.length - 1] == LAYERS[LAYERS.length - 1]; }
 
 // La generación empieza otra vez, con todas a cero.
 function start_over() {
-    for (one in nets) {
-        one.points = 0;
-        one.food = 0;
-    }
+    for (one in nets) { one.points = 0; }
     for (one in turn.running) { cancel(one.waiter); }   // eran de las redes de antes
     turn = new_turn();
 }
@@ -187,7 +172,7 @@ function seed(saved) {
         var own = saved.find(one => one.family == i);
         var a = saved[math.floor(math.random() * saved.length)].net;
         var b = saved[math.floor(math.random() * saved.length)].net;
-        nets.push(own != null ? {net: neural.copy(own.net), points: 0, food: 0} : child_of(a, b));
+        nets.push(own != null ? {net: neural.copy(own.net), points: 0} : child_of(a, b));
     }
     state.best = nets.slice(0, arena.FAMILIES).map(one => neural.copy(net_of(one)));
     start_over();
@@ -201,76 +186,28 @@ function add(net, family) {
     start_over();
 }
 
-function enroll(net) { pupil = net; }
-
-// Lo que hace falta de una red para moverla en otro núcleo: solo datos (las
-// funciones de sus neuronas no viajan; unpack las hace de nuevo con su código).
-function pack(net) { return {weights: net.weights, code: net.code}; }
-
-function unpack(packed) {
-    var net = neural.create(LAYERS);
-    net.weights = packed.weights;
-    for (var layer = 1; layer < LAYERS.length; layer += 1) {
-        for (var n = 0; n < LAYERS[layer]; n += 1) {
-            var code = packed.code[layer][n];
-            if (code != net.code[layer][n]) { neural.set_code(net, layer, n, code); }
-        }
-    }
-    return net;
-}
-
 // Una partida entera, en otro núcleo: qué ha hecho cada familia. Aquí no vuelve
 // ninguna: los puntos son de la red con la que empezó.
 function play(packed, rules) {
-    var players = packed.map(one => unpack(one));
+    var players = packed.map(one => neural.unpack(one).net);
     var game = arena.create({...rules});
     var headings = [];
     for (var i = 0; i < arena.MOST; i += 1) { headings.push(0); }
-    var last = [];       // lo último que ha visto y hecho cada gusano: {born, energy, seen}
-    var moments = [];
     while (game.alive > 0 && game.steps < LONGEST) {
         for (var i = 0; i < game.worms.length; i += 1) {
             var one = game.worms[i];
-            if (!one.alive) { continue; }
-            if (!rules.moments) {
-                headings[i] = choose(players[one.family], game, i);
-                continue;
-            }
-            var before = last[i] ?? null;
-            if (before == null || before.born != one.born) {
-                before = {born: one.born, energy: one.energy, seen: []};
-                last[i] = before;
-            }
-            if (one.energy > before.energy) {   // comió o mordió: lo que hizo estaba bien
-                moments.push(...before.seen);
-                before.seen = [];
-            }
-            var seen = arena.look(game, i);
-            var way = decide(players[one.family], seen);
-            headings[i] = (one.heading + 3 + way) % 4;
-            before.energy = one.energy;
-            before.seen.push([...seen, way]);
-            if (before.seen.length > BEFORE) { before.seen.shift(); }
+            if (one.alive) { headings[i] = choose(players[one.family], game, i); }
         }
         arena.step(game, headings);
     }
-    var families = game.families.map(one => ({
-        food: one.food,
-        points: one.life / 4 + one.children * 10 + (one.alive > 0 ? game.steps : one.steps)
-    }));
-    // Unos cuantos al azar, ya en texto: así viajan y se juntan sin hacer cuentas.
-    var chosen = [];
-    while (chosen.length < MOMENTS && moments.length > 0) {
-        chosen.push(moments[math.floor(math.random() * moments.length)].map(n => math.round(n * 1000) / 1000));
-    }
-    return {families, moments: chosen.length > 0 ? chosen.map(one => to_json(one)).join(",") : ""};
+    return game.families.map(one => one.life / 4 + one.children * 10 + (one.alive > 0 ? game.steps : one.steps));
 }
 
 // Lanza la siguiente partida de la generación.
 function launch() {
     if (turn.first == 0) { turn.order = shuffle(); }
     var players = turn.order.slice(turn.first, turn.first + arena.FAMILIES);
-    turn.running.push({players, waiter: parallel.run(play, [players.map(i => pack(net_of(nets[i]))), state.rules])});
+    turn.running.push({players, waiter: parallel.run(play, [players.map(i => neural.pack(net_of(nets[i]))), state.rules])});
     turn.launched += 1;
     turn.first = (turn.first + arena.FAMILIES) % POPULATION;
 }
@@ -287,15 +224,7 @@ function collect() {
         state.games += 1;
         var played = result(one.waiter);
         if (played == null) { continue; }   // falló: esas redes se quedan sin sus puntos
-        for (var i = 0; i < arena.FAMILIES; i += 1) {
-            var net = nets[one.players[i]];
-            net.food += played.families[i].food;
-            net.points += played.families[i].points;
-        }
-        if (played.moments != "" && state.rules.moments) {
-            state.moments.push(played.moments);
-            if (state.moments.length > KEPT) { state.moments.shift(); }
-        }
+        for (var i = 0; i < arena.FAMILIES; i += 1) { nets[one.players[i]].points += played[i]; }
     }
     turn.running = still;
 }

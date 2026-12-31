@@ -1,5 +1,7 @@
 # Karakuri: juegos 2D
 
+![Karakuri](docs/preview.png)
+
 Plugin `karakuri` de la VM: sprites con la GPU, lógica a pasos fijos y
 teclado, en una ventana de Trama. La interfaz (marcador, menús) es una vista
 de Trama normal que se dibuja encima del juego.
@@ -94,7 +96,8 @@ abrir un juego hace falta también el plugin de Trama.
 
 - `KarakuriCoreTests` (`tests/core_test.c`): lo que no necesita ventana.
 - `KarakuriGames` (`tests/scripts/run.sh`): un juego con teclas grabadas, sin
-  pantalla y con la GPU (compara los colores de una captura).
+  pantalla y con la GPU (compara los colores de una captura). `KarakuriExamples` abre los de
+  `examples/`, y `KarakuriShapes` prueba `worm.pz` con redes de otras capas y con bloques de código, y `KarakuriLab`, con un laboratorio que las cambia en marcha, como partinIde.
 - `KARAKURI_FRAME_TIME=0.016667` hace que cada frame cuente eso: el
   resultado no depende de la máquina. `TRAMA_INPUT` acepta `hold` y
   `release` para dejar una tecla pulsada. `TRAMA_VSYNC=0` apaga el vsync.
@@ -106,3 +109,8 @@ con KMS/DRM o en el demonio. En el navegador, los juegos corren con
 otra versión del plugin, en JavaScript y WebGL 2 (`karakuri/` de KintsugiWed), que
 tiene que seguir a esta. Queda por hacer: sonido, mandos,
 colisiones y mapas (como módulos `.pz` de `lib/` cuando se pueda).
+
+## Licencia
+
+Gratis para uso personal, estudio y organizaciones sin ánimo de lucro ([PolyForm Noncommercial 1.0.0](LICENSE)). Una
+empresa, o cualquier uso comercial, necesita una [licencia de pago](COMMERCIAL-LICENSE.md).

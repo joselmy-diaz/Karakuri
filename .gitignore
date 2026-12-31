@@ -4,4 +4,4 @@ build/
 *.kbc.map
 
 # Las redes que guarda examples/worm.pz
-examples/worm/*.onnx
+examples/networks/*.onnx

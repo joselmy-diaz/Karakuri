@@ -1,0 +1,9 @@
+// Deja que partinIde vea y cambie las redes de worm.pz mientras juega. Va aparte porque
+// usa archivos, que en un navegador no hay: allí worm.pz no lo llama. En una ventana va dentro del juego, y
+// por eso puede recibir funciones.
+!# module
+!# export tick
+!# permission files.write "./networks"
+!# import "neural/link" in link
+
+function tick(options) { return link.tick(options); }

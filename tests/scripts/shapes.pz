@@ -1,0 +1,23 @@
+// worm con redes de otras formas (las que se cambian desde partinIde): juegan, tienen hijas y aprenden.
+!# import "EXAMPLES/worm/evolution.pz" in evolution
+!# import "neural" in neural
+!# import "neural/edit" in edit
+var plain = neural.create([12, 6, 4, 3]), other = neural.create([12, 5, 3]);
+edit.add_block(other, 1);
+edit.add_neuron(other, 2);
+console.log("fits", evolution.fits(plain), evolution.fits(other), evolution.fits(neural.create([11, 3])));
+evolution.seed([{family: 0, net: plain}, {family: 1, net: other}]);
+// Una mutación conserva el bloque y a veces crece, sin pasarse.
+var many = [];
+var last = other;
+for i in 200 { last = evolution.mutate(i % 20 == 0 ? other : last); many.push(last); }
+console.log("mutated", many.every(net => evolution.fits(net) && neural.is_block(net, 1)),
+            many.some(net => net.sizes[2] > 6), many.some(net => net.sizes.length > 4),
+            many.every(net => net.sizes.length <= 6 && net.sizes.every(size => size <= 12)));
+for i in 3000 {
+    if (evolution.state.games >= 4) { break; }
+    evolution.work(4);
+    await wait(0.01);
+}
+var both = evolution.state.best.map(net => net.sizes.length);
+console.log("played", evolution.state.games >= 4, both.includes(4), both.includes(5) || both.length == 8);

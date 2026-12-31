@@ -1,0 +1,32 @@
+// Hace de partinIde con worm.pz en marcha: elige una red, le cambia un peso y espera a que la
+// partida siguiente siga con ella. La abre worm_lab.sh, en una carpeta de usuario aparte.
+!# import "neural/link" in link
+!# import "neural" in neural
+var id = null;
+var state = null;
+// Pregunta hasta que se cumpla `done` (20 s como mucho).
+function until(done, orders = []) {
+    for i in 400 {
+        link.look();
+        id = id ?? link.programs().find(one => one.name == "Worm arena")?.id;
+        if (id != null) {
+            link.ask(id, {watch: "Net 3", orders});
+            state = link.state(id);
+            if (state?.data != null && done(state)) { return true; }
+        }
+        await wait(0.05);
+    }
+    return false;
+}
+console.log("seen", until(state => state.watch == "Net 3"));
+var net = neural.unpack(state.data).net;
+net.weights[5] = 3.25;
+var orders = [{id: 1, do: "set", data: neural.pack(net)}];
+function changed(state) { return math.abs(neural.unpack(state.data).net.weights[5] - 3.25) < 0.001; }
+console.log("changed", until(state => state.done == 1 && changed(state), orders));
+// La copia de la prueba acaba una partida cada segundo del juego: aquí pasan varias.
+var same = true;
+for i in 60 { same = until(state => true, orders) && changed(state) && same; await wait(0.1); }
+console.log("kept", same);
+link.leave(id);
+link.leave();

@@ -1,7 +1,7 @@
 // Nubes de partículas que giran sobre un eje, flotan y chocan.
 //   kintsugictl examples/particles.pz
 // En el navegador, desde KintsugiWed:
-//   kintsugi-web ../Karakuri/examples --open      (http://127.0.0.1:8090/particles)
+//   kintsugictl web ../Karakuri/examples --open      (http://127.0.0.1:8090/particles)
 // Cada nube es una esfera y un anillo que giran sobre un eje inclinado. Se
 // arrastran con el ratón o el dedo, y las flechas mueven la primera. Al chocar se
 // empujan, las partículas que entran en la otra se aplastan contra su superficie y
